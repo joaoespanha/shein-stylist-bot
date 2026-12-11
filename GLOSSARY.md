@@ -1,0 +1,85 @@
+# Stylist pessoal
+
+Bot que conhece o gosto de uma pessoa em moda, a partir do carrinho e do que ela diz, e sugere peças reais da Shein Brasil no tamanho dela.
+
+## Pessoas e perfil
+
+**Usuária**:
+A dona de um Perfil, identificada pelo chat em que conversa com o bot. Só chats liberados são Usuárias.
+_Avoid_: cliente, user, conta
+
+**Perfil**:
+Tudo o que o bot sabe sobre o gosto de uma Usuária: o Perfil global mais as Categorias.
+_Avoid_: cadastro, memória
+
+**Perfil global**:
+A parte do Perfil que vale para qualquer Categoria: Tamanhos habituais, o que ela evita, Cartela e estado onde mora.
+_Avoid_: dados gerais, preferências
+
+**Categoria**:
+Um rótulo livre, nas palavras da Usuária, que agrupa um gosto: pode ser ocasião ("praia") ou tipo de peça ("vestido de festa"). Nomes parecidos só se juntam com a confirmação dela.
+_Avoid_: tag, estilo, pasta
+
+**Resumo da Categoria**:
+Um texto curto que destila o gosto da Usuária numa Categoria (gosta, evita, cores, Tamanho habitual), reescrito a cada Sinal novo.
+_Avoid_: descrição, perfil da categoria
+
+**Histórico de Sinais**:
+Todos os Sinais de uma Usuária, com data e motivo, guardados para poder refazer um Resumo da Categoria.
+_Avoid_: log, eventos
+
+**Tamanho habitual**:
+O tamanho que a Usuária costuma usar num tipo de peça ("M em vestido", "40 em calça").
+_Avoid_: medida, numeração
+
+## Sinais de gosto
+
+**Sinal**:
+Uma evidência do gosto da Usuária que alimenta o Perfil. Tem força: fraco ou forte.
+_Avoid_: feedback, dado
+
+**Sinal fraco**:
+Um Sinal que mostra intenção, não aprovação: um item do carrinho que não foi cortado na Faxina.
+_Avoid_: palpite
+
+**Sinal forte**:
+Um Sinal que a Usuária deu de forma explícita: quando diz "esse é meu gosto pra..." ou reage com "amei" ou "não curti".
+_Avoid_: confirmação
+
+**Referência**:
+Um exemplo concreto do gosto de uma Categoria: uma imagem com descrição em texto, ou só a descrição. Vem de uma foto, um print ou um link que a Usuária mandou, ou de uma Sugestão que ela amou.
+_Avoid_: exemplo, inspiração
+
+## Sugestões
+
+**Sugestão**:
+Um produto real da Shein, disponível no Tamanho habitual da Usuária, que o bot recomenda para uma Categoria.
+_Avoid_: recomendação, resultado, produto
+
+**Moodboard**:
+Uma colagem de imagens de Sugestões ou Referências, com o preço em cada peça.
+_Avoid_: colagem, grade, galeria
+
+**Envio semanal**:
+O Moodboard de Sugestões que o bot manda sem ser pedido, uma vez por semana, para uma Categoria de cada vez.
+_Avoid_: newsletter, notificação
+
+## Voz do bot
+
+**Figurinha**:
+Uma imagem com um significado ("perfeita", "chocada", "socorro") que o bot usa como vocabulário, no lugar de emoji.
+_Avoid_: sticker, emoji, reação
+
+## Carrinho
+
+**Faxina do carrinho**:
+A análise dos prints do carrinho que aponta repetidos, Looks possíveis, o que comprar se for comprar só alguns itens e o total estimado com imposto.
+_Avoid_: análise, limpeza, revisão
+
+**Look**:
+Uma combinação de dois ou mais itens do carrinho que funcionam juntos, com a ocasião em que cabem.
+_Avoid_: conjunto, combinação, outfit
+
+**Limite de isenção**:
+O valor de US$ 50 por pedido, com frete, até o qual não há imposto federal de importação, só ICMS.
+_Avoid_: teto, limite da taxa
