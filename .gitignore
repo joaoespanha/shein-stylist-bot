@@ -1,0 +1,26 @@
+# Dados pessoais (prints do carrinho, perfil, selfies): nunca vão para o repo público
+data/
+*.jpg
+*.jpeg
+*.png
+*.webp
+!docs/**/*.png
+
+# Segredos (chave da API, token do Telegram, Apify)
+.env
+.env.*
+!.env.example
+
+# Python
+__pycache__/
+*.pyc
+.venv/
+venv/
+
+# Node
+node_modules/
+
+# Editor / SO
+.DS_Store
+.vscode/
+.idea/
