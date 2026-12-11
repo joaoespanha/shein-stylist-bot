@@ -1,0 +1,8 @@
+services:
+  bot:
+    build: .
+    env_file: .env
+    volumes:
+      # Banco SQLite e personalidade do bot: ficam na VPS e sobrevivem a reinícios.
+      - ./data:/app/data
+    restart: unless-stopped
