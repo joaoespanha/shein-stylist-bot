@@ -60,6 +60,14 @@ _Avoid_: recomendação, resultado, produto
 Uma consulta ao scraper da Shein feita pelo bot para achar Sugestões, já filtrada pelo Tamanho habitual e pelo orçamento. Cada Usuária tem até 8 por dia.
 _Avoid_: pesquisa, consulta, scraping
 
+**Nota**:
+A média de 0 a 5 que as compradoras deram a um produto na Shein, com o número de avaliações (a Shein para de contar em 1000+). Com avaliações suficientes, uma Nota baixa tira o produto das Sugestões. Não é Reação: a Reação é da Usuária.
+_Avoid_: rating, estrelas
+
+**Caimento**:
+O que as compradoras relatam sobre o tamanho de um produto na Shein: veste no tamanho, pequeno ou grande. Quando muitas dizem que veste pequeno ou grande, a Sugestão avisa para pegar um número acima ou abaixo do Tamanho habitual.
+_Avoid_: modelagem, fit
+
 **Moodboard**:
 Uma colagem de imagens de Sugestões ou Referências, com o preço em cada peça.
 _Avoid_: colagem, grade, galeria
