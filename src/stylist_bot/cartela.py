@@ -2,8 +2,6 @@
 
 import io
 import math
-import unicodedata
-from collections.abc import Callable
 from dataclasses import dataclass
 
 from PIL import Image, ImageDraw, ImageFont
@@ -25,7 +23,8 @@ FUNDO = "#FAF7F2"
 TINTA = "#2B2B2B"
 AVISO_NA_IMAGEM = "É só uma brincadeira: use o que te deixar feliz."
 FONTE_COM_ACENTO = "DejaVuSans.ttf"
-"""Procurada nas pastas de fonte do sistema; a fonte embutida do Pillow não tem acento."""
+"""Procurada nas pastas de fonte do sistema (o Dockerfile instala fonts-dejavu-core). Sem ela, a
+Cartela sai com a fonte embutida do Pillow, que não desenha acento."""
 
 Fonte = ImageFont.FreeTypeFont | ImageFont.ImageFont
 
@@ -45,18 +44,16 @@ def desenhar(estacao: str, cores: list[Cor], evitar: list[Cor]) -> Imagem:
     quadro = Image.new("RGB", (LARGURA, altura), FUNDO)
     desenho = ImageDraw.Draw(quadro)
     titulo, texto, pequeno = _fonte(40), _fonte(22), _fonte(20)
-    escrito = _com_acento() or _sem_acento
 
     def rotulo(nome: str, tamanho: int, largura: int) -> tuple[str, Fonte]:
         """O nome numa fonte que cabe embaixo da amostra: diminui até caber."""
-        nome = escrito(nome)
         fonte = _fonte(tamanho)
         while tamanho > 12 and desenho.textlength(nome, font=fonte) > largura:
             tamanho -= 2
             fonte = _fonte(tamanho)
         return nome, fonte
 
-    desenho.text((MARGEM, 24), escrito(estacao), fill=TINTA, font=titulo)
+    desenho.text((MARGEM, 24), estacao, fill=TINTA, font=titulo)
     for posicao, cor in enumerate(cores):
         x = MARGEM + (posicao % COLUNAS) * (AMOSTRA + MARGEM)
         y = TOPO + (posicao // COLUNAS) * (ALTURA_DA_AMOSTRA + ROTULO + MARGEM)
@@ -65,7 +62,7 @@ def desenhar(estacao: str, cores: list[Cor], evitar: list[Cor]) -> Imagem:
         desenho.text((x + 4, y + ALTURA_DA_AMOSTRA + 8), nome, fill=TINTA, font=fonte)
     if evitar:
         y = TOPO + altura_das_cores + 10
-        desenho.text((MARGEM, y), escrito("Brilham menos perto do rosto"), fill=TINTA, font=texto)
+        desenho.text((MARGEM, y), "Brilham menos perto do rosto", fill=TINTA, font=texto)
         y += 40
         largura, alto = AMOSTRA_A_EVITAR
         for posicao, cor in enumerate(evitar):
@@ -76,7 +73,7 @@ def desenhar(estacao: str, cores: list[Cor], evitar: list[Cor]) -> Imagem:
             desenho.line((x + largura - 24, y + 24, x + largura - 4, y + 4), fill=FUNDO, width=4)
             nome, fonte = rotulo(cor.nome, 20, largura + MARGEM - 4)
             desenho.text((x + 2, y + alto + 6), nome, fill=TINTA, font=fonte)
-    desenho.text((MARGEM, altura - RODAPE + 22), escrito(AVISO_NA_IMAGEM), fill=TINTA, font=pequeno)
+    desenho.text((MARGEM, altura - RODAPE + 22), AVISO_NA_IMAGEM, fill=TINTA, font=pequeno)
     saida = io.BytesIO()
     quadro.save(saida, "PNG")
     return Imagem("image/png", saida.getvalue())
@@ -88,16 +85,3 @@ def _fonte(tamanho: int) -> Fonte:
     except OSError:
         return ImageFont.load_default(size=tamanho)
 
-
-def _com_acento() -> Callable[[str], str] | None:
-    """O texto como está, se o sistema tem a fonte com acento."""
-    try:
-        ImageFont.truetype(FONTE_COM_ACENTO, 10)
-    except OSError:
-        return None
-    return lambda texto: texto
-
-
-def _sem_acento(texto: str) -> str:
-    """Sem a fonte com acento, "petróleo" vira "petroleo" em vez de um quadradinho."""
-    return "".join(c for c in unicodedata.normalize("NFKD", texto) if not unicodedata.combining(c))

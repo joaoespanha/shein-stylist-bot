@@ -15,9 +15,9 @@ from conftest import (
     chamar,
     novo_stylist,
 )
-from PIL import Image
+from PIL import Image, ImageFont
 
-from stylist_bot import coloracao
+from stylist_bot import cartela, coloracao
 from stylist_bot.cartela import Cor, desenhar
 from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import ModeloIndisponivel, Stylist
@@ -70,6 +70,37 @@ def test_cartela_com_12_cores_cabe_inteira() -> None:
 
     for cor in doze:
         assert contagem.get(rgb(cor.hexa), 0) > 2000, cor.nome
+
+
+def fonte_com_acento_instalada() -> bool:
+    try:
+        ImageFont.truetype(cartela.FONTE_COM_ACENTO, 10)
+    except OSError:
+        return False
+    return True
+
+
+@pytest.mark.skipif(not fonte_com_acento_instalada(), reason="sem fonts-dejavu-core no sistema")
+def test_cartela_usa_a_fonte_com_acento_quando_o_sistema_tem(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    com_a_fonte = desenhar("Verão claro", CORES, EVITAR).dados
+    monkeypatch.setattr(cartela, "FONTE_COM_ACENTO", "fonte-que-nao-existe.ttf")
+    sem_a_fonte = desenhar("Verão claro", CORES, EVITAR).dados
+
+    assert com_a_fonte != sem_a_fonte
+
+
+def test_sem_a_fonte_com_acento_a_cartela_sai_e_o_texto_nao_perde_o_acento(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    monkeypatch.setattr(cartela, "FONTE_COM_ACENTO", "fonte-que-nao-existe.ttf")
+
+    com_acento = desenhar("Verão claro", CORES, EVITAR)
+    sem_acento = desenhar("Verao claro", CORES, EVITAR)
+
+    assert com_acento.media_type == "image/png"
+    assert com_acento.dados != sem_acento.dados
 
 
 def responder_o_quiz(stylist: Stylist) -> None:
