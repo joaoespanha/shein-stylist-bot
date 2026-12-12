@@ -26,10 +26,11 @@ def main() -> None:
     if not config.chats_liberados:
         log.warning("ALLOWED_CHAT_IDS vazio: o bot não vai responder ninguém.")
 
+    banco = Banco(config.caminho_banco)
     stylist = Stylist(
         liberados=config.chats_liberados,
-        banco=Banco(config.caminho_banco),
-        modelo=Claude(),
+        banco=banco,
+        modelo=Claude(banco=banco),
         persona=config.caminho_persona.read_text(encoding="utf-8"),
         cambio=Ptax(reserva=config.cambio_reserva),
     )

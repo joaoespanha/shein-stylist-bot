@@ -3,6 +3,8 @@
 import json
 import sqlite3
 from dataclasses import dataclass
+from datetime import date
+from decimal import Decimal
 from pathlib import Path
 from typing import Literal
 
@@ -76,6 +78,39 @@ CREATE TABLE IF NOT EXISTS imagens_da_conversa (
 );
 """
 
+ESQUEMA_BUSCAS = """
+CREATE TABLE IF NOT EXISTS buscas (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    dia TEXT NOT NULL,
+    termo TEXT NOT NULL,
+    criada_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS buscas_por_dia ON buscas (chat_id, dia);
+"""
+
+ESQUEMA_CUSTOS = """
+CREATE TABLE IF NOT EXISTS custos (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    dia TEXT NOT NULL,
+    servico TEXT NOT NULL CHECK (servico IN ('claude', 'apify')),
+    uso TEXT NOT NULL,
+    dolares TEXT NOT NULL,
+    tokens_entrada INTEGER NOT NULL DEFAULT 0,
+    tokens_saida INTEGER NOT NULL DEFAULT 0,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS custos_por_dia ON custos (dia);
+"""
+
+
+@dataclass(frozen=True)
+class CustoDoDia:
+    total: Decimal
+    """Em dólares."""
+    buscas: int
+    chamadas_ao_claude: int
+
 
 @dataclass(frozen=True)
 class PerfilNoPrompt:
@@ -120,6 +155,8 @@ class Banco:
         self._conexao = sqlite3.connect(caminho)
         self._conexao.executescript(ESQUEMA)
         self._conexao.executescript(ESQUEMA_DO_GOSTO)
+        self._conexao.executescript(ESQUEMA_BUSCAS)
+        self._conexao.executescript(ESQUEMA_CUSTOS)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -352,3 +389,43 @@ class Banco:
                 (chat_id, envio),
             )
         ]
+
+    def registrar_busca(self, chat_id: int, dia: date, termo: str) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                "INSERT INTO buscas (chat_id, dia, termo) VALUES (?, ?, ?)",
+                (chat_id, dia.isoformat(), termo),
+            )
+
+    def buscas_no_dia(self, chat_id: int, dia: date) -> int:
+        (quantas,) = self._conexao.execute(
+            "SELECT count(*) FROM buscas WHERE chat_id = ? AND dia = ?",
+            (chat_id, dia.isoformat()),
+        ).fetchone()
+        return int(quantas)
+
+    def registrar_custo(
+        self,
+        dia: date,
+        servico: Literal["claude", "apify"],
+        uso: str,
+        dolares: Decimal,
+        entrada: int = 0,
+        saida: int = 0,
+    ) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                """INSERT INTO custos (dia, servico, uso, dolares, tokens_entrada, tokens_saida)
+                VALUES (?, ?, ?, ?, ?, ?)""",
+                (dia.isoformat(), servico, uso, str(dolares), entrada, saida),
+            )
+
+    def custo_do_dia(self, dia: date) -> CustoDoDia:
+        linhas = self._conexao.execute(
+            "SELECT servico, dolares FROM custos WHERE dia = ?", (dia.isoformat(),)
+        ).fetchall()
+        return CustoDoDia(
+            total=sum((Decimal(d) for _, d in linhas), Decimal(0)),
+            buscas=sum(1 for s, _ in linhas if s == "apify"),
+            chamadas_ao_claude=sum(1 for s, _ in linhas if s == "claude"),
+        )

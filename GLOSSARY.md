@@ -56,6 +56,10 @@ _Avoid_: exemplo, inspiração
 Um produto real da Shein, disponível no Tamanho habitual da Usuária, que o bot recomenda para uma Categoria.
 _Avoid_: recomendação, resultado, produto
 
+**Busca**:
+Uma consulta ao scraper da Shein feita pelo bot para achar Sugestões, já filtrada pelo Tamanho habitual e pelo orçamento. Cada Usuária tem até 8 por dia.
+_Avoid_: pesquisa, consulta, scraping
+
 **Moodboard**:
 Uma colagem de imagens de Sugestões ou Referências, com o preço em cada peça.
 _Avoid_: colagem, grade, galeria

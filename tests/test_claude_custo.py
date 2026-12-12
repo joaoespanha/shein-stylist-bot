@@ -1,0 +1,56 @@
+"""O adaptador do Claude registra o custo de toda chamada, sem rede (cliente falso)."""
+
+import json
+from datetime import date
+from decimal import Decimal
+from pathlib import Path
+from types import SimpleNamespace
+from typing import Any
+
+from stylist_bot.banco import Banco
+from stylist_bot.claude import Claude
+from stylist_bot.imagem import Imagem
+
+DIA = date(2026, 12, 12)
+
+
+class ClienteFalso:
+    def __init__(self, texto: str) -> None:
+        self.pedidos: list[dict[str, Any]] = []
+        self.texto = texto
+        self.beta = SimpleNamespace(messages=SimpleNamespace(create=self._criar))
+
+    async def _criar(self, **pedido: Any) -> Any:
+        self.pedidos.append(pedido)
+        return SimpleNamespace(
+            stop_reason="end_turn",
+            stop_details=None,
+            content=[SimpleNamespace(type="text", text=self.texto)],
+            usage=SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000),
+        )
+
+
+def claude(tmp_path: Path, texto: str = "oi") -> tuple[Claude, ClienteFalso, Banco]:
+    banco = Banco(tmp_path / "b.db")
+    cliente = ClienteFalso(texto)
+    return Claude(cliente, banco=banco, hoje=lambda: DIA), cliente, banco  # type: ignore[arg-type]
+
+
+async def test_conversa_registra_custo(tmp_path: Path) -> None:
+    modelo, _, banco = claude(tmp_path)
+    await modelo.responder("s", [{"role": "user", "content": "oi"}])
+    custo = banco.custo_do_dia(DIA)
+    # Sonnet 5.5: US$ 2 por milhão de tokens de entrada e US$ 10 por milhão de saída.
+    assert custo.total == Decimal("3")
+    assert custo.chamadas_ao_claude == 1
+
+
+async def test_escolha_com_imagens_manda_imagens_e_registra(tmp_path: Path) -> None:
+    modelo, cliente, banco = claude(tmp_path, json.dumps({"escolhas": []}))
+    bruta = await modelo.responder_com_imagens(
+        "s", "pedido", [Imagem("image/png", b"x")], {"type": "object"}
+    )
+    assert json.loads(bruta) == {"escolhas": []}
+    conteudo = cliente.pedidos[0]["messages"][0]["content"]
+    assert conteudo[0]["type"] == "image" and conteudo[-1] == {"type": "text", "text": "pedido"}
+    assert banco.custo_do_dia(DIA).chamadas_ao_claude == 1

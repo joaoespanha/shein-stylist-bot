@@ -48,3 +48,11 @@ def test_cambio_de_reserva_tem_padrao_e_aceita_virgula() -> None:
 def test_cambio_de_reserva_invalido_da_erro_com_o_nome_dela(valor: str) -> None:
     with pytest.raises(ValueError, match="CAMBIO_RESERVA"):
         carregar_config({**BASE, "CAMBIO_RESERVA": valor})
+
+
+def test_apify_token_opcional_vira_none() -> None:
+    from stylist_bot.config import carregar_config
+
+    env = {"TELEGRAM_TOKEN": "t", "ANTHROPIC_API_KEY": "a"}
+    assert carregar_config(env).apify_token is None
+    assert carregar_config(env | {"APIFY_TOKEN": "x"}).apify_token == "x"
