@@ -8,6 +8,7 @@ from stylist_bot.apify import BaixadorHttp, VitrineApify
 from stylist_bot.banco import Banco
 from stylist_bot.claude import Claude
 from stylist_bot.config import carregar_config
+from stylist_bot.links import SeguidorDeLinks
 from stylist_bot.ptax import Ptax
 from stylist_bot.stylist import Stylist
 from stylist_bot.telegram import criar_app
@@ -28,17 +29,21 @@ def main() -> None:
         log.warning("ALLOWED_CHAT_IDS vazio: o bot não vai responder ninguém.")
 
     banco = Banco(config.caminho_banco)
+    # O mesmo adaptador do Apify faz a Busca e lê o produto de um link (ADR 0001).
+    vitrine = VitrineApify(config.apify_token, banco) if config.apify_token else None
     stylist = Stylist(
         liberados=config.chats_liberados,
         banco=banco,
         modelo=Claude(banco=banco),
         persona=config.caminho_persona.read_text(encoding="utf-8"),
         cambio=Ptax(reserva=config.cambio_reserva),
-        vitrine=VitrineApify(config.apify_token, banco) if config.apify_token else None,
+        vitrine=vitrine,
         baixador=BaixadorHttp(),
+        catalogo=vitrine,
+        seguidor=SeguidorDeLinks(),
     )
     if config.apify_token is None:
-        log.warning("APIFY_TOKEN vazio: o bot conversa, mas não faz Busca de Sugestões.")
+        log.warning("APIFY_TOKEN vazio: o bot conversa, mas não faz Busca nem abre links da Shein.")
     log.info("Bot no ar com %d chat(s) liberado(s).", len(config.chats_liberados))
     criar_app(config.telegram_token, stylist).run_polling()
 

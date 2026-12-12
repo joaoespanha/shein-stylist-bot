@@ -155,6 +155,18 @@ CREATE TABLE IF NOT EXISTS leituras_iniciais (
 );
 """
 
+ESQUEMA_DOS_LINKS = """
+CREATE TABLE IF NOT EXISTS produtos_dos_links (
+    goods_id TEXT PRIMARY KEY,
+    titulo TEXT NOT NULL,
+    url TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    imagem BLOB NOT NULL,
+    esgotado INTEGER NOT NULL,
+    lido_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
 ESQUEMA_DA_COLORACAO = """
 CREATE TABLE IF NOT EXISTS coloracoes_em_andamento (
     chat_id INTEGER PRIMARY KEY,
@@ -232,6 +244,17 @@ class SugestaoDoMoodboard:
 
 
 @dataclass(frozen=True)
+class ProdutoDoLink:
+    """Um produto da Shein aberto a partir de um link que a Usuária colou."""
+
+    goods_id: str
+    titulo: str
+    url: str
+    imagem: Imagem
+    esgotado: bool
+
+
+@dataclass(frozen=True)
 class MoodboardEnviado:
     id: int
     categoria: str
@@ -251,6 +274,7 @@ class Banco:
         self._conexao.executescript(ESQUEMA_DO_CARRINHO)
         self._conexao.executescript(ESQUEMA_DOS_MOODBOARDS)
         self._conexao.executescript(ESQUEMA_DA_COLORACAO)
+        self._conexao.executescript(ESQUEMA_DOS_LINKS)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -608,6 +632,34 @@ class Banco:
                 (chat_id, envio),
             )
         ]
+
+    def produto_do_link(self, goods_id: str) -> ProdutoDoLink | None:
+        """Um produto já aberto por link, de qualquer Usuária: abrir de novo não paga o scraper."""
+        linha = self._conexao.execute(
+            """SELECT titulo, url, media_type, imagem, esgotado FROM produtos_dos_links
+            WHERE goods_id = ?""",
+            (goods_id,),
+        ).fetchone()
+        if linha is None:
+            return None
+        titulo, url, media_type, imagem, esgotado = linha
+        foto = Imagem(media_type, bytes(imagem))
+        return ProdutoDoLink(goods_id, titulo, url, foto, bool(esgotado))
+
+    def guardar_produto_do_link(self, produto: ProdutoDoLink) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                """INSERT OR REPLACE INTO produtos_dos_links
+                (goods_id, titulo, url, media_type, imagem, esgotado) VALUES (?, ?, ?, ?, ?, ?)""",
+                (
+                    produto.goods_id,
+                    produto.titulo,
+                    produto.url,
+                    produto.imagem.media_type,
+                    produto.imagem.dados,
+                    int(produto.esgotado),
+                ),
+            )
 
     def registrar_busca(self, chat_id: int, dia: date, termo: str) -> None:
         with self._conexao:
