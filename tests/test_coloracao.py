@@ -72,6 +72,32 @@ def test_cartela_com_12_cores_cabe_inteira() -> None:
         assert contagem.get(rgb(cor.hexa), 0) > 2000, cor.nome
 
 
+@pytest.mark.parametrize("cor", [Cor("branco", "#FFFFFF"), Cor("preto puro", "#000000")])
+def test_o_x_da_cor_a_evitar_aparece_em_cor_clara_e_escura(cor: Cor) -> None:
+    imagem = Image.open(io.BytesIO(desenhar("Outono suave", CORES, [cor]).dados)).convert("RGB")
+    alvo = rgb(cor.hexa)
+    # A amostra é o retângulo dos pixels exatamente da cor; o X fica dentro dela.
+    amostra = [
+        (x, y)
+        for x in range(imagem.width)
+        for y in range(imagem.height)
+        if imagem.getpixel((x, y)) == alvo
+    ]
+    x0, x1 = min(x for x, _ in amostra), max(x for x, _ in amostra)
+    y0, y1 = min(y for _, y in amostra), max(y for _, y in amostra)
+
+    def distancia(pixel: Any) -> int:
+        return sum(abs(a - b) for a, b in zip(pixel, alvo, strict=True))
+
+    contraste = [
+        (x, y)
+        for x in range(x0, x1 + 1)
+        for y in range(y0, y1 + 1)
+        if distancia(imagem.getpixel((x, y))) > 300
+    ]
+    assert len(contraste) > 50, cor.nome
+
+
 def fonte_com_acento_instalada() -> bool:
     try:
         ImageFont.truetype(cartela.FONTE_COM_ACENTO, 10)

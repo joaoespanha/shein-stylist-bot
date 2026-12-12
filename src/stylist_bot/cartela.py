@@ -70,14 +70,21 @@ def desenhar(estacao: str, cores: list[Cor], evitar: list[Cor]) -> Imagem:
             x = MARGEM + posicao * (largura + MARGEM)
             desenho.rectangle((x, y, x + largura, y + alto), fill=cor.hexa)
             # Um risco fino no canto: dá para ver a cor inteira e saber que é para evitar.
-            desenho.line((x + largura - 24, y + 4, x + largura - 4, y + 24), fill=FUNDO, width=4)
-            desenho.line((x + largura - 24, y + 24, x + largura - 4, y + 4), fill=FUNDO, width=4)
+            risco = _contraste(cor.hexa)
+            desenho.line((x + largura - 24, y + 4, x + largura - 4, y + 24), fill=risco, width=4)
+            desenho.line((x + largura - 24, y + 24, x + largura - 4, y + 4), fill=risco, width=4)
             nome, fonte = rotulo(cor.nome, 20, largura + MARGEM - 4)
             desenho.text((x + 2, y + alto + 6), nome, fill=TINTA, font=fonte)
     desenho.text((MARGEM, altura - RODAPE + 22), AVISO_NA_IMAGEM, fill=TINTA, font=pequeno)
     saida = io.BytesIO()
     quadro.save(saida, "PNG")
     return Imagem("image/png", saida.getvalue())
+
+
+def _contraste(hexa: str) -> str:
+    """Tinta escura sobre cor clara (azul gelo, branco), clara sobre cor escura."""
+    r, g, b = (int(hexa[i : i + 2], 16) for i in (1, 3, 5))
+    return TINTA if 0.299 * r + 0.587 * g + 0.114 * b > 150 else FUNDO
 
 
 def _fonte(tamanho: int) -> Fonte:
