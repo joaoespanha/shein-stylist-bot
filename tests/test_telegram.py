@@ -1,10 +1,10 @@
 from stylist_bot.telegram import Destino, destino_da_foto
 
 
-def test_foto_com_legenda_vai_para_a_conversa_e_sem_legenda_para_a_faxina() -> None:
+def test_foto_com_legenda_vai_para_a_conversa_e_sem_legenda_para_o_carrinho() -> None:
     assert destino_da_foto("meu gosto pra praia", None, {}) == "conversa"
-    assert destino_da_foto(None, None, {}) == "faxina"
-    assert destino_da_foto("   ", None, {}) == "faxina"
+    assert destino_da_foto(None, None, {}) == "carrinho"
+    assert destino_da_foto("   ", None, {}) == "carrinho"
 
 
 def test_a_primeira_mensagem_do_album_decide_o_album_inteiro() -> None:
@@ -12,8 +12,8 @@ def test_a_primeira_mensagem_do_album_decide_o_album_inteiro() -> None:
     assert destino_da_foto("meu gosto pra trabalho", "a1", destinos) == "conversa"
     assert destino_da_foto(None, "a1", destinos) == "conversa"
 
-    assert destino_da_foto(None, "a2", destinos) == "faxina"
-    assert destino_da_foto(None, "a2", destinos) == "faxina"
+    assert destino_da_foto(None, "a2", destinos) == "carrinho"
+    assert destino_da_foto(None, "a2", destinos) == "carrinho"
 
 
 async def test_canal_manda_aviso_foto_com_botoes_de_reacao_e_lista() -> None:
@@ -58,6 +58,6 @@ def test_resposta_em_varias_mensagens_sai_em_ordem_e_cada_uma_partida_no_limite(
     from stylist_bot.telegram import LIMITE_TELEGRAM, partes_da_resposta
 
     longa = "x" * (LIMITE_TELEGRAM + 1)
-    assert partes_da_resposta(["Faxina", longa]) == ["Faxina", "x" * LIMITE_TELEGRAM, "x"]
+    assert partes_da_resposta(["Raio-X", longa]) == ["Raio-X", "x" * LIMITE_TELEGRAM, "x"]
     assert partes_da_resposta("oi") == ["oi"]
     assert partes_da_resposta(None) == []

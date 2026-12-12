@@ -1,4 +1,4 @@
-"""Faxina do carrinho: o que pedir ao modelo, como ler a resposta e como escrever a Faxina.
+"""Raio-X do carrinho: o que pedir ao modelo, como ler a resposta e como escrever o Raio-X.
 
 O modelo só lê os prints e dá a opinião de stylist (repetidos, Looks, o que comprar).
 As contas de imposto e a divisão em pedidos são feitas aqui, nunca pelo modelo.
@@ -22,7 +22,7 @@ from stylist_bot.carrinho import (
 from stylist_bot.perfil import CarrinhoNoPerfil
 
 PEDIDO = """\
-Estes são prints do carrinho da Shein da Usuária. Faça a Faxina do carrinho e responda \
+Estes são prints do carrinho da Shein da Usuária. Faça o Raio-X do carrinho e responda \
 no formato pedido:
 - itens: cada peça do carrinho, numerada a partir de 1 na ordem em que aparece. Se os \
 prints se sobrepõem e a mesma linha do carrinho aparece em dois deles, conte uma vez só. \
@@ -87,7 +87,7 @@ ESQUEMA = _objeto(
     leitura_de_estilo={"type": "string"},
 )
 
-SEM_PRINTS = "Ainda não chegou nenhum print do carrinho aqui. Manda os prints que eu faço a Faxina."
+SEM_PRINTS = "Ainda não chegou nenhum print do carrinho aqui. Manda os prints que eu faço o Raio-X."
 SEM_ITENS = (
     "Não achei itens do carrinho nesses prints. Manda um print da tela do carrinho, "
     "com o nome e o preço das peças aparecendo?"
@@ -124,7 +124,7 @@ class Look:
 
 @dataclass(frozen=True)
 class Corte:
-    """Um item que a Faxina manda tirar do carrinho: ele não vira Sinal."""
+    """Um item que o Raio-X manda tirar do carrinho: ele não vira Sinal."""
 
     item: int
     motivo: str
@@ -145,7 +145,7 @@ class Leitura:
     leitura_de_estilo: str
 
     def mantidos(self) -> list[Item]:
-        """Os itens que ficaram no carrinho depois da Faxina: viram Sinais fracos."""
+        """Os itens que ficaram no carrinho depois do Raio-X: viram Sinais fracos."""
         cortados = {c.item for c in self.cortar}
         return [i for i in self.itens if i.numero not in cortados]
 
@@ -245,7 +245,7 @@ def escrever(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal) -> str:
 
 
 def escrever_leitura_de_estilo(no_perfil: CarrinhoNoPerfil, leitura_de_estilo: str) -> str:
-    """A mensagem depois da Faxina: a Leitura de estilo (vazia fora da primeira Faxina) e o
+    """A mensagem depois do Raio-X: a Leitura de estilo (vazia fora do primeiro Raio-X) e o
     que foi gravado no Perfil. Só conta o que o código gravou, nunca o que o modelo disse."""
     blocos = [leitura_de_estilo]
     if no_perfil.categorias:

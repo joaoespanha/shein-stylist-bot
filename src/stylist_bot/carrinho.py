@@ -1,4 +1,4 @@
-"""Faxina do carrinho: itens lidos dos prints e a estimativa de imposto (tudo em reais)."""
+"""Raio-X do carrinho: itens lidos dos prints e a estimativa de imposto (tudo em reais)."""
 
 from collections.abc import Iterable
 from dataclasses import dataclass
@@ -38,7 +38,7 @@ class Item:
     descricao: str = ""
     """Cor, modelagem, tecido: o texto do Sinal fraco que o item vira."""
     categoria: str = ""
-    """A Categoria deduzida pela Faxina; vazia se ela não deduziu nenhuma."""
+    """A Categoria deduzida pelo Raio-X; vazia se ela não deduziu nenhuma."""
 
 
 @dataclass(frozen=True)

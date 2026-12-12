@@ -123,12 +123,12 @@ async def reescrever_resumo(
 
 @dataclass(frozen=True)
 class CarrinhoNoPerfil:
-    """O que a Faxina gravou no Perfil, para a stylist contar só o que foi gravado de fato."""
+    """O que o Raio-X gravou no Perfil, para a stylist contar só o que foi gravado de fato."""
 
     categorias: dict[str, list[int]] = field(default_factory=dict)
     """Categoria -> números dos itens do carrinho que viraram Sinal fraco nela."""
     tamanhos: dict[str, str] = field(default_factory=dict)
-    """Tipo de peça (como a Faxina leu) -> Tamanho habitual gravado agora (só o que mudou)."""
+    """Tipo de peça (como o Raio-X leu) -> Tamanho habitual gravado agora (só o que mudou)."""
     pendencias: dict[Pendencia, list[int]] = field(default_factory=dict)
     """Categorias deduzidas parecidas com uma dela -> itens cujo Sinal espera a resposta."""
 
@@ -136,17 +136,17 @@ class CarrinhoNoPerfil:
 async def alimentar_com_o_carrinho(
     banco: Banco, modelo: ModeloDoResumo, chat_id: int, itens: list[Item]
 ) -> CarrinhoNoPerfil:
-    """Os itens que ficaram na Faxina viram Sinais fracos (só texto) e reescrevem os Resumos.
+    """Os itens que ficaram no Raio-X viram Sinais fracos (só texto) e reescrevem os Resumos.
 
-    As perguntas de Categoria de uma Faxina anterior saem: os Sinais delas ficam sem
-    Categoria, e só as perguntas desta Faxina ficam abertas."""
+    As perguntas de Categoria de um Raio-X anterior saem: os Sinais delas ficam sem
+    Categoria, e só as perguntas deste Raio-X ficam abertas."""
     banco.descartar_pendencias(chat_id)
     existentes = banco.nomes_das_categorias(chat_id)
     novas: list[str] = []
-    """Categorias que esta Faxina criou. Nenhuma é dela: um nome parecido com uma delas
+    """Categorias que este Raio-X criou. Nenhuma é dela: um nome parecido com uma delas
     junta nela, sem pergunta."""
     perguntas: dict[str, Pendencia] = {}
-    """As perguntas desta Faxina, pelo nome sugerido normalizado: uma por nome."""
+    """As perguntas deste Raio-X, pelo nome sugerido normalizado: uma por nome."""
     categorias: dict[str, list[int]] = {}
     pendencias: dict[Pendencia, list[int]] = {}
     for item in itens:
@@ -210,7 +210,7 @@ def _deduzir_tamanhos(banco: Banco, chat_id: int, itens: list[Item]) -> dict[str
 def _motivo_do_item(item: Item) -> str:
     tamanho = f" ({item.tamanho})" if item.tamanho else ""
     descricao = f": {item.descricao}" if item.descricao else ""
-    return f"No carrinho, ela quer comprar (passou pela Faxina): {item.nome}{tamanho}{descricao}"
+    return f"No carrinho, ela quer comprar (passou pelo Raio-X): {item.nome}{tamanho}{descricao}"
 
 
 GUARDAR_REFERENCIA = Ferramenta(
@@ -291,7 +291,7 @@ BUSCAR_SINAIS = Ferramenta(
 CONFIRMAR_CATEGORIA_DO_CARRINHO = Ferramenta(
     nome="confirmar_categoria_do_carrinho",
     descricao=(
-        "Resolve a pergunta feita depois da Faxina sobre uma Categoria deduzida do carrinho "
+        "Resolve a pergunta feita depois do Raio-X sobre uma Categoria deduzida do carrinho "
         "parecida com uma que ela já tem. Chame só depois que ela responder: juntar=true põe "
         "os Sinais na Categoria dela; juntar=false cria a Categoria sugerida."
     ),
@@ -450,7 +450,7 @@ def registrar_ferramentas(
     caixa.registrar(ATUALIZAR_PERFIL_GLOBAL, atualizar_perfil_global)
     caixa.registrar(VER_CATEGORIA, ver_categoria)
     caixa.registrar(BUSCAR_SINAIS, buscar_sinais)
-    # Só existe enquanto há pergunta da Faxina sem resposta: fora disso, é ruído no prompt. A
+    # Só existe enquanto há pergunta do Raio-X sem resposta: fora disso, é ruído no prompt. A
     # descrição lista as perguntas, que podem já ter saído da janela da conversa.
     if abertas := banco.pendencias(chat_id):
         lista = "; ".join(f'"{p.sugerida}" (parecida com "{p.parecida}")' for p in abertas)

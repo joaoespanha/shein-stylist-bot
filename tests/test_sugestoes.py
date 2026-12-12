@@ -277,7 +277,7 @@ def test_custo_do_dia_soma_buscas_e_chamadas(tmp_path: Path) -> None:
     dia = date(2026, 12, 12)
     banco.registrar_custo(dia, "apify", "busca", Decimal("0.03"))
     banco.registrar_custo(dia, "claude", "conversa", Decimal("0.01"), entrada=100, saida=50)
-    banco.registrar_custo(date(2026, 12, 11), "claude", "faxina", Decimal("1"))
+    banco.registrar_custo(date(2026, 12, 11), "claude", "raio_x", Decimal("1"))
     custo = banco.custo_do_dia(dia)
     assert custo.total == Decimal("0.04")
     assert custo.buscas == 1 and custo.chamadas_ao_claude == 1

@@ -41,7 +41,7 @@ BOTAO_INVALIDO = "Esse botão não funciona mais."
 log = logging.getLogger(__name__)
 
 Contexto = ContextTypes.DEFAULT_TYPE
-Destino = Literal["conversa", "faxina"]
+Destino = Literal["conversa", "carrinho"]
 
 
 def destino_da_foto(
@@ -53,7 +53,7 @@ def destino_da_foto(
     o álbum inteiro, guardado em `destinos_dos_albuns` pelo `media_group_id`."""
     if album is not None and album in destinos_dos_albuns:
         return destinos_dos_albuns[album]
-    destino: Destino = "conversa" if legenda and legenda.strip() else "faxina"
+    destino: Destino = "conversa" if legenda and legenda.strip() else "carrinho"
     if album is not None:
         destinos_dos_albuns[album] = destino
     return destino
@@ -225,7 +225,7 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         # Tira o botão para um segundo toque não analisar de novo.
         with contextlib.suppress(Exception):
             await toque.edit_message_reply_markup(reply_markup=None)
-        await atender(update, contexto, stylist.fazer_faxina)
+        await atender(update, contexto, stylist.fazer_raio_x)
 
     async def ao_reagir(update: Update, contexto: Contexto) -> None:
         """Toque em ❤️ ou 👎 de uma Sugestão: Sinal forte direto, sem passar pela conversa."""
@@ -288,7 +288,7 @@ async def _digitando(contexto: Contexto, chat_id: int) -> AsyncIterator[None]:
 
 
 def partes_da_resposta(resposta: str | list[str] | None) -> list[str]:
-    """Uma resposta pode ter várias mensagens (a Faxina e a Leitura de estilo): saem em ordem."""
+    """Uma resposta pode ter várias mensagens (o Raio-X e a Leitura de estilo): saem em ordem."""
     mensagens = [resposta] if isinstance(resposta, str) else resposta or []
     return [parte for mensagem in mensagens for parte in _partir(mensagem)]
 

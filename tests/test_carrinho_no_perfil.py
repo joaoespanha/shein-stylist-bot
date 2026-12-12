@@ -1,11 +1,11 @@
-"""Carrinho alimenta o Perfil: depois da Faxina, os itens que ficaram viram Sinais fracos."""
+"""Carrinho alimenta o Perfil: depois do Raio-X, os itens que ficaram viram Sinais fracos."""
 
 import sqlite3
 
 import pytest
 from conftest import CHAT_LIBERADO, ModeloFalso, chamar
-from test_faxina import faxinar, item, leitura, print_do_carrinho
 from test_gosto_declarado import resultado
+from test_raio_x import item, leitura, pedir_raio_x, print_do_carrinho
 
 from stylist_bot.banco import Pendencia
 from stylist_bot.perfil import SINAIS_NA_REESCRITA
@@ -18,7 +18,7 @@ def carrinho(stylist: Stylist, modelo: ModeloFalso, *leituras: dict[str, object]
     modelo.leituras.extend(leituras)
 
 
-async def test_primeira_faxina_manda_a_leitura_de_estilo_e_os_itens_viram_sinais_fracos(
+async def test_primeiro_raio_x_manda_a_leitura_de_estilo_e_os_itens_viram_sinais_fracos(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     carrinho(
@@ -35,9 +35,9 @@ async def test_primeira_faxina_manda_a_leitura_de_estilo_e_os_itens_viram_sinais
         ),
     )  # fmt: skip
 
-    faxina, leitura_de_estilo = await faxinar(stylist)
+    raio_x, leitura_de_estilo = await pedir_raio_x(stylist)
 
-    assert "Seu carrinho:" in faxina
+    assert "Seu carrinho:" in raio_x
     assert leitura_de_estilo.startswith("Você gosta de peças leves e de tons quentes.")
     assert "- praia: itens 1 e 3" in leitura_de_estilo
     assert "- trabalho: item 2" in leitura_de_estilo
@@ -47,9 +47,9 @@ async def test_primeira_faxina_manda_a_leitura_de_estilo_e_os_itens_viram_sinais
         ("fraco", "trabalho"),
         ("fraco", "praia"),
     ]
-    # O motivo diz que é intenção de compra: "ficou na Faxina" o Claude lia como rejeição.
+    # O motivo diz que é intenção de compra: "ficou no Raio-X" o Claude lia como rejeição.
     assert sinais[-1].motivo == (
-        "No carrinho, ela quer comprar (passou pela Faxina): Vestido midi floral (M): midi azul"
+        "No carrinho, ela quer comprar (passou pelo Raio-X): Vestido midi floral (M): midi azul"
     )
     assert "rasteirinha dourada de tiras" in sinais[0].motivo
     # Um Resumo reescrito por Categoria, não um por Sinal, e o pedido mostra que são fracos.
@@ -64,7 +64,7 @@ async def test_primeira_faxina_manda_a_leitura_de_estilo_e_os_itens_viram_sinais
     assert praia.referencias == []
 
 
-async def test_itens_cortados_na_faxina_aparecem_nela_e_nao_viram_sinal(
+async def test_itens_cortados_no_raio_x_aparecem_nele_e_nao_viram_sinal(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     carrinho(
@@ -84,10 +84,10 @@ async def test_itens_cortados_na_faxina_aparecem_nela_e_nao_viram_sinal(
         ),
     )
 
-    faxina, leitura_de_estilo = await faxinar(stylist)
+    raio_x, leitura_de_estilo = await pedir_raio_x(stylist)
 
-    assert "Cortaria:\n- 2: repete o 1, e no G\n- 3: não conversa com nada" in faxina
-    assert "9" not in faxina.split("Cortaria:")[1].split("\n\n")[0]
+    assert "Cortaria:\n- 2: repete o 1, e no G\n- 3: não conversa com nada" in raio_x
+    assert "9" not in raio_x.split("Cortaria:")[1].split("\n\n")[0]
     assert "- praia: item 1" in leitura_de_estilo
     assert "balada" not in leitura_de_estilo
     [sinal] = stylist.banco.buscar_sinais(CHAT_LIBERADO)
@@ -95,7 +95,7 @@ async def test_itens_cortados_na_faxina_aparecem_nela_e_nao_viram_sinal(
     assert stylist.banco.nomes_das_categorias(CHAT_LIBERADO) == ["praia"]
 
 
-async def test_carrinho_todo_cortado_nao_grava_nada_e_so_a_primeira_faxina_manda_a_leitura(
+async def test_carrinho_todo_cortado_nao_grava_nada_e_so_o_primeiro_raio_x_manda_a_leitura(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     tudo_cortado = leitura(
@@ -103,29 +103,29 @@ async def test_carrinho_todo_cortado_nao_grava_nada_e_so_a_primeira_faxina_manda
     )
     carrinho(stylist, modelo, tudo_cortado)
 
-    faxina, leitura_de_estilo = await faxinar(stylist)
+    raio_x, leitura_de_estilo = await pedir_raio_x(stylist)
 
-    assert "Cortaria:" in faxina
+    assert "Cortaria:" in raio_x
     # Nada foi gravado: vai só a Leitura de estilo inicial, sem nenhuma linha de "anotei".
     assert leitura_de_estilo == "Seu carrinho é leve e solar."
     assert stylist.banco.buscar_sinais(CHAT_LIBERADO) == []
     assert modelo.chamadas_sem_ferramentas == []
     carrinho(stylist, modelo, tudo_cortado)
-    [_] = await faxinar(stylist)
+    [_] = await pedir_raio_x(stylist)
 
 
-async def test_faxinas_seguintes_mandam_so_o_que_foi_gravado(
+async def test_raios_x_seguintes_mandam_so_o_que_foi_gravado(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     carrinho(stylist, modelo, leitura([item(1, "Saia jeans", 49.90)]))
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
     carrinho(
         stylist,
         modelo,
         leitura([item(1, "Saia midi", 59.90)], leitura_de_estilo="Uma leitura nova."),
     )
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     assert "Uma leitura nova." not in mensagem
     assert mensagem.startswith("Anotei no seu Perfil")
@@ -154,7 +154,7 @@ async def test_tamanhos_dos_prints_viram_tamanho_habitual_por_tipo_de_peca(
         ),
     )
 
-    _, leitura_de_estilo = await faxinar(stylist)
+    _, leitura_de_estilo = await pedir_raio_x(stylist)
 
     # Vale o tamanho que mais aparece; empate (calça) e tamanho único não viram nada; o
     # short cortado não conta.
@@ -184,7 +184,7 @@ async def test_tamanho_do_carrinho_nao_sobrescreve_o_que_ela_declarou(
         leitura([item(1, "Calça jeans", 99.90, tamanho="38", tipo_de_peca="calça")]),
     )
 
-    _, leitura_de_estilo = await faxinar(stylist)
+    _, leitura_de_estilo = await pedir_raio_x(stylist)
 
     assert stylist.banco.perfil_global(CHAT_LIBERADO)["tamanho habitual: calca"] == "40"
     assert "Tamanho habitual" not in leitura_de_estilo
@@ -194,11 +194,11 @@ async def test_tamanho_deduzido_de_um_carrinho_novo_atualiza_o_deduzido_antes(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     carrinho(stylist, modelo, leitura([item(1, "Vestido midi", 59.90, tamanho="M")]))
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
     carrinho(stylist, modelo, leitura([item(1, "Vestido longo", 89.90, tamanho="M")]))
-    [_, mesma] = await faxinar(stylist)
+    [_, mesma] = await pedir_raio_x(stylist)
     carrinho(stylist, modelo, leitura([item(1, "Vestido longo", 89.90, tamanho="G")]))
-    [_, outra] = await faxinar(stylist)
+    [_, outra] = await pedir_raio_x(stylist)
 
     assert stylist.banco.perfil_global(CHAT_LIBERADO)["tamanho habitual: vestido"] == "G"
     assert "Tamanho habitual" not in mesma
@@ -222,14 +222,14 @@ async def test_categoria_deduzida_parecida_com_uma_dela_vira_pergunta_sem_juntar
                 item(2, "Vestido paetê", 99.90, categoria="vestidos de festa"),
                 item(3, "Vestido tubinho", 89.90, categoria="vestidos de festa"),
             ],
-            leitura_de_estilo="Leitura que só vai na primeira Faxina.",
+            leitura_de_estilo="Leitura que só vai no primeiro Raio-X.",
         ),
     )
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
-    # Ter Categoria não conta: é a primeira Faxina dela, então vai a Leitura de estilo.
-    assert mensagem.startswith("Leitura que só vai na primeira Faxina.")
+    # Ter Categoria não conta: é o primeiro Raio-X dela, então vai a Leitura de estilo.
+    assert mensagem.startswith("Leitura que só vai no primeiro Raio-X.")
     assert "- vestido de festa: item 1" in mensagem
     assert (
         'Os itens 2 e 3 eu poria em "vestidos de festa", que parece a "vestido de festa" que '
@@ -246,7 +246,7 @@ async def test_ela_manda_juntar_e_os_sinais_vao_para_a_categoria_que_ela_ja_tem(
     ja_tem_a_categoria(stylist, "vestido de festa")
     carrinho(stylist, modelo, leitura([item(1, "Vestido paetê", 99.90, categoria="festas")]))
     stylist.banco.definir_resumo(CHAT_LIBERADO, "vestido de festa", "brilho")
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
     modelo.turnos = [
         chamar("confirmar_categoria_do_carrinho", sugerida="festas", juntar=True),
     ]
@@ -271,7 +271,7 @@ async def test_ela_prefere_categoria_nova_e_a_sugerida_nasce_com_os_sinais(
 ) -> None:
     ja_tem_a_categoria(stylist, "vestido de festa")
     carrinho(stylist, modelo, leitura([item(1, "Vestido paetê", 99.90, categoria="festas")]))
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
     modelo.turnos = [chamar("confirmar_categoria_do_carrinho", sugerida="Festas", juntar=False)]
 
     await stylist.responder(CHAT_LIBERADO, "não, é outra coisa")
@@ -287,7 +287,7 @@ async def test_confirmar_categoria_sem_essa_pendencia_nao_grava_e_lista_as_que_e
 ) -> None:
     ja_tem_a_categoria(stylist, "vestido de festa")
     carrinho(stylist, modelo, leitura([item(1, "Vestido paetê", 99.90, categoria="festas")]))
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
     modelo.turnos = [chamar("confirmar_categoria_do_carrinho", sugerida="praia", juntar=True)]
 
     await stylist.responder(CHAT_LIBERADO, "junta a praia")
@@ -305,7 +305,7 @@ async def test_sem_pendencia_a_ferramenta_de_confirmar_nem_aparece(
     assert "confirmar_categoria_do_carrinho" not in nomes
 
 
-async def test_nomes_parecidos_deduzidos_na_mesma_faxina_ficam_numa_categoria_so(
+async def test_nomes_parecidos_deduzidos_no_mesmo_raio_x_ficam_numa_categoria_so(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     carrinho(
@@ -319,7 +319,7 @@ async def test_nomes_parecidos_deduzidos_na_mesma_faxina_ficam_numa_categoria_so
         ),
     )
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     # Nenhum dos dois nomes era dela: não há o que perguntar.
     assert stylist.banco.nomes_das_categorias(CHAT_LIBERADO) == ["Praia"]
@@ -327,7 +327,7 @@ async def test_nomes_parecidos_deduzidos_na_mesma_faxina_ficam_numa_categoria_so
     assert "?" not in mensagem.split("Anotei")[1]
 
 
-async def test_falha_ao_gravar_no_perfil_nao_perde_a_faxina(
+async def test_falha_ao_gravar_no_perfil_nao_perde_o_raio_x(
     stylist: Stylist, modelo: ModeloFalso, monkeypatch: pytest.MonkeyPatch
 ) -> None:
     def quebrar(*_: object, **__: object) -> int:
@@ -336,9 +336,9 @@ async def test_falha_ao_gravar_no_perfil_nao_perde_a_faxina(
     monkeypatch.setattr(stylist.banco, "registrar_sinal", quebrar)
     carrinho(stylist, modelo, leitura([item(1, "Saia jeans", 49.90)]))
 
-    faxina, leitura_de_estilo = await faxinar(stylist)
+    raio_x, leitura_de_estilo = await pedir_raio_x(stylist)
 
-    assert "Seu carrinho:" in faxina
+    assert "Seu carrinho:" in raio_x
     # A Leitura não diz que guardou nada: vai mesmo assim, sem as linhas do que foi gravado.
     assert leitura_de_estilo == "Seu carrinho é leve e solar."
     assert stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 1
@@ -350,7 +350,7 @@ async def test_resumo_que_falha_nao_impede_a_leitura_nem_os_sinais(
     modelo.resumos = [RuntimeError("recusou")]
     carrinho(stylist, modelo, leitura([item(1, "Saia jeans", 49.90, categoria="casual")]))
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     assert "- casual: item 1" in mensagem
     [sinal] = stylist.banco.buscar_sinais(CHAT_LIBERADO)
@@ -362,19 +362,19 @@ async def test_item_sem_categoria_deduzida_vira_sinal_sem_categoria(
 ) -> None:
     carrinho(stylist, modelo, leitura([item(1, "Meia", 9.90, tamanho="", categoria="")]))
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     assert mensagem == "Seu carrinho é leve e solar."
     [sinal] = stylist.banco.buscar_sinais(CHAT_LIBERADO)
     assert sinal.categoria is None and sinal.forca == "fraco"
     assert stylist.banco.nomes_das_categorias(CHAT_LIBERADO) == []
     assert modelo.chamadas_sem_ferramentas == []
-    # Sem Categoria nenhuma, a próxima Faxina já não é a primeira: a Leitura não se repete.
+    # Sem Categoria nenhuma, o próximo Raio-X já não é o primeiro: a Leitura não se repete.
     carrinho(stylist, modelo, leitura([item(1, "Meia", 9.90, tamanho="", categoria="")]))
-    [_] = await faxinar(stylist)
+    [_] = await pedir_raio_x(stylist)
 
 
-async def test_nomes_parecidos_novos_na_mesma_faxina_viram_uma_categoria_sem_pergunta(
+async def test_nomes_parecidos_novos_no_mesmo_raio_x_viram_uma_categoria_sem_pergunta(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     carrinho(
@@ -388,14 +388,14 @@ async def test_nomes_parecidos_novos_na_mesma_faxina_viram_uma_categoria_sem_per
         ),
     )
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     assert stylist.banco.nomes_das_categorias(CHAT_LIBERADO) == ["moda praia"]
     assert "- moda praia: itens 1 e 2" in mensagem
     assert "?" not in mensagem.split("Anotei")[1]
 
 
-async def test_grafias_da_mesma_sugerida_na_mesma_faxina_viram_uma_pergunta_so(
+async def test_grafias_da_mesma_sugerida_no_mesmo_raio_x_viram_uma_pergunta_so(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     ja_tem_a_categoria(stylist, "vestido de festa")
@@ -410,7 +410,7 @@ async def test_grafias_da_mesma_sugerida_na_mesma_faxina_viram_uma_pergunta_so(
         ),
     )
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     assert stylist.banco.pendencias(CHAT_LIBERADO) == [Pendencia("festas", "vestido de festa")]
     assert mensagem.count("Junto nela") == 1
@@ -431,7 +431,7 @@ async def test_carrinho_grande_nao_tira_os_sinais_fortes_da_reescrita_do_resumo(
         leitura([item(n, f"Peça {n}", 19.90) for n in range(1, SINAIS_NA_REESCRITA + 1)]),
     )
 
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
 
     [chamada] = modelo.chamadas_sem_ferramentas
     linhas = [linha for linha in chamada.mensagens[0]["content"].splitlines() if linha[:3] == "- ["]
@@ -446,7 +446,7 @@ async def test_a_ferramenta_de_confirmar_lista_as_perguntas_abertas(
 ) -> None:
     ja_tem_a_categoria(stylist, "vestido de festa")
     carrinho(stylist, modelo, leitura([item(1, "Vestido paetê", 99.90, categoria="festas")]))
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
 
     await stylist.responder(CHAT_LIBERADO, "oi")
 
@@ -456,17 +456,17 @@ async def test_a_ferramenta_de_confirmar_lista_as_perguntas_abertas(
     assert '"festas" (parecida com "vestido de festa")' in ferramenta.descricao
 
 
-async def test_faxina_nova_substitui_as_perguntas_antigas_e_os_sinais_ficam_sem_categoria(
+async def test_raio_x_novo_substitui_as_perguntas_antigas_e_os_sinais_ficam_sem_categoria(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
     ja_tem_a_categoria(stylist, "vestido de festa")
     carrinho(stylist, modelo, leitura([item(1, "Vestido paetê", 99.90, categoria="festas")]))
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
     carrinho(
         stylist, modelo, leitura([item(1, "Vestido cetim", 89.90, categoria="vestidos de festa")])
     )
 
-    await faxinar(stylist)
+    await pedir_raio_x(stylist)
 
     assert stylist.banco.pendencias(CHAT_LIBERADO) == [
         Pendencia("vestidos de festa", "vestido de festa")
@@ -486,7 +486,7 @@ async def test_tamanho_habitual_sem_origem_gravada_conta_como_declarado(
     stylist.banco._conexao.execute("DELETE FROM origens_do_perfil_global")
     carrinho(stylist, modelo, leitura([item(1, "Vestido midi", 59.90, tamanho="G")]))
 
-    _, mensagem = await faxinar(stylist)
+    _, mensagem = await pedir_raio_x(stylist)
 
     assert stylist.banco.perfil_global(CHAT_LIBERADO)["tamanho habitual: vestido"] == "P"
     assert "Tamanho habitual" not in mensagem

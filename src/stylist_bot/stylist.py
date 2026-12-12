@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Protocol, TypedDict
 
-from stylist_bot import faxina, perfil, reacoes, sugestoes
+from stylist_bot import perfil, raio_x, reacoes, sugestoes
 from stylist_bot.banco import Banco, MoodboardEnviado, Papel, Reacao
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
@@ -130,62 +130,62 @@ class Stylist:
         return await self._conversar(chat_id, "/start", instrucao=INSTRUCAO_START)
 
     def guardar_print(self, chat_id: int, print_: Print) -> int | None:
-        """Junta um print do carrinho até a Faxina; devolve quantos já chegaram."""
+        """Junta um print do carrinho até o Raio-X; devolve quantos já chegaram."""
         if not self.liberado(chat_id):
             return None
         return self.banco.guardar_print(chat_id, print_)
 
-    async def fazer_faxina(self, chat_id: int) -> list[str] | None:
-        """Faxina do carrinho com todos os prints que chegaram desde a última. Devolve as
-        mensagens a mandar, em ordem: a Faxina e, se houver, a Leitura de estilo."""
+    async def fazer_raio_x(self, chat_id: int) -> list[str] | None:
+        """Raio-X do carrinho com todos os prints que chegaram desde o último. Devolve as
+        mensagens a mandar, em ordem: o Raio-X e, se houver, a Leitura de estilo."""
         if not self.liberado(chat_id):
             return None
         # A trava cobre também a leitura dos prints e a reescrita dos Resumos: um segundo
-        # toque em Analisar espera esta Faxina e não acha mais os prints que ela já leu.
+        # toque em Analisar espera este Raio-X e não acha mais os prints que ela já leu.
         async with self._travas[chat_id]:
             pendentes = self.banco.prints_pendentes(chat_id)
             if not pendentes:
-                return [faxina.SEM_PRINTS]
-            mensagens = await self._faxina(chat_id, [p for _, p in pendentes])
+                return [raio_x.SEM_PRINTS]
+            mensagens = await self._raio_x(chat_id, [p for _, p in pendentes])
             self.banco.descartar_prints(chat_id, [id_ for id_, _ in pendentes])
             return mensagens
 
-    async def _faxina(self, chat_id: int, prints: list[Print]) -> list[str]:
+    async def _raio_x(self, chat_id: int, prints: list[Print]) -> list[str]:
         perfil_no_prompt = self.banco.perfil_no_prompt(chat_id)
         bruta = await self.modelo.responder_em_json(
-            montar_system(self.persona, perfil_no_prompt), faxina.PEDIDO, prints, faxina.ESQUEMA
+            montar_system(self.persona, perfil_no_prompt), raio_x.PEDIDO, prints, raio_x.ESQUEMA
         )
         try:
-            leitura = faxina.ler(bruta)
-        except faxina.LeituraInvalida as erro:
+            leitura = raio_x.ler(bruta)
+        except raio_x.LeituraInvalida as erro:
             raise ModeloIndisponivel("leitura do carrinho fora do esquema") from erro
-        aliquota = faxina.aliquota_icms(perfil_no_prompt.perfil_global.get("estado"))
-        mensagens = [remover_emoji(faxina.escrever(leitura, await self.cambio.dolar(), aliquota))]
+        aliquota = raio_x.aliquota_icms(perfil_no_prompt.perfil_global.get("estado"))
+        mensagens = [remover_emoji(raio_x.escrever(leitura, await self.cambio.dolar(), aliquota))]
         if leitura.itens:
-            mensagens += await self._depois_da_faxina(chat_id, leitura)
-        # Entra na conversa, para ela poder perguntar sobre a Faxina (e responder a pergunta de
+            mensagens += await self._depois_do_raio_x(chat_id, leitura)
+        # Entra na conversa, para ela poder perguntar sobre o Raio-X (e responder a pergunta de
         # Categoria) depois. Numa mensagem só, para a conversa não ter duas seguidas da stylist.
         self.banco.guardar_mensagem(
-            chat_id, "user", f"[Mandou {len(prints)} print(s) do carrinho e pediu a Faxina]"
+            chat_id, "user", f"[Mandou {len(prints)} print(s) do carrinho e pediu o Raio-X]"
         )
         self.banco.guardar_mensagem(chat_id, "assistant", "\n\n".join(mensagens))
         return mensagens
 
-    async def _depois_da_faxina(self, chat_id: int, leitura: faxina.Leitura) -> list[str]:
+    async def _depois_do_raio_x(self, chat_id: int, leitura: raio_x.Leitura) -> list[str]:
         """Grava no Perfil os itens que ficaram e escreve a segunda mensagem: a Leitura de
-        estilo, só na primeira Faxina dela, e as linhas do que foi gravado de fato."""
+        estilo, só no primeiro Raio-X dela, e as linhas do que foi gravado de fato."""
         no_perfil = perfil.CarrinhoNoPerfil()
         try:
             no_perfil = await perfil.alimentar_com_o_carrinho(
                 self.banco, self.modelo, chat_id, leitura.mantidos()
             )
         except Exception:
-            # A Faxina já está pronta: sai sem as linhas do que seria gravado.
+            # O Raio-X já está pronto: sai sem as linhas do que seria gravado.
             log.exception("O carrinho não alimentou o Perfil")
         primeira = bool(leitura.leitura_de_estilo) and not self.banco.leitura_inicial_enviada(
             chat_id
         )
-        texto = faxina.escrever_leitura_de_estilo(
+        texto = raio_x.escrever_leitura_de_estilo(
             no_perfil, leitura.leitura_de_estilo if primeira else ""
         )
         if primeira:
@@ -233,7 +233,7 @@ class Stylist:
         if not self.liberado(chat_id):
             return None
         # Pega a trava do chat: a reescrita do Resumo não pode cruzar com a de uma conversa ou
-        # Faxina em andamento. Só a casca do Telegram chama isto, nunca algo já dentro da trava.
+        # Raio-X em andamento. Só a casca do Telegram chama isto, nunca algo já dentro da trava.
         async with self._travas[chat_id]:
             moodboard = self.banco.moodboard(chat_id, moodboard_id)
             if moodboard is None:
@@ -269,7 +269,7 @@ class Stylist:
         return toque
 
     def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
-        """Guarda uma foto que veio para a conversa (não para a Faxina). `envio` junta as fotos
+        """Guarda uma foto que veio para a conversa (não para o Raio-X). `envio` junta as fotos
         de um mesmo álbum, para uma Referência poder levar todas."""
         if self.liberado(chat_id):
             self.banco.guardar_imagem_da_conversa(chat_id, envio, imagem)
