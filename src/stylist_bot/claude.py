@@ -127,6 +127,7 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
+        self._registrar_custo("resumo", resposta)
         if resposta.stop_reason != "end_turn":
             log.warning("Reescrita do Resumo parou em %s", resposta.stop_reason)
             raise ModeloIndisponivel(f"reescrita do Resumo parou em {resposta.stop_reason}")

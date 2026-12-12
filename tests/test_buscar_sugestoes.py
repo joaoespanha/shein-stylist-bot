@@ -231,3 +231,43 @@ async def test_busca_que_falha_conta_no_dia(caminho_banco: Path, modelo: ModeloF
     await stylist.responder(CHAT_LIBERADO, "vestido", CanalFalso())
     assert stylist.banco.buscas_no_dia(CHAT_LIBERADO, HOJE) == 1
     assert modelo.chamadas[-1].passos[0].resultados[0].resultado.erro
+
+
+async def test_busca_dentro_da_conversa_nao_trava(caminho_banco: Path, modelo: ModeloFalso) -> None:
+    import asyncio
+
+    stylist = preparar(caminho_banco, modelo)
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    canal = CanalFalso()
+    resposta = await asyncio.wait_for(stylist.responder(CHAT_LIBERADO, "vestido", canal), 5)
+    assert resposta and canal.moodboards
+    # A próxima mensagem do mesmo chat também passa: a trava foi solta.
+    assert await asyncio.wait_for(stylist.responder(CHAT_LIBERADO, "e aí?", canal), 5)
+
+
+async def test_resposta_vazia_depois_da_busca(caminho_banco: Path, modelo: ModeloFalso) -> None:
+    stylist = preparar(caminho_banco, modelo)
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    modelo.respostas = ["", "Olha essas!"]
+    canal = CanalFalso()
+    resposta = await stylist.responder(CHAT_LIBERADO, "vestido", canal)
+    assert resposta == "Olha essas!"
+    historico = stylist.banco.ultimas_mensagens(CHAT_LIBERADO, 10)
+    assert historico == [
+        ("user", "vestido"),
+        ("assistant", canal.moodboards[0][1]),
+        ("assistant", "Olha essas!"),
+    ]
+
+
+async def test_tipo_de_peca_no_plural_acha_o_tamanho(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    from stylist_bot.perfil import chave_do_tamanho_habitual
+
+    vitrine = VitrineDaFixture()
+    stylist = novo_stylist(caminho_banco, modelo, vitrine=vitrine)
+    stylist.banco.definir_no_perfil_global(CHAT_LIBERADO, chave_do_tamanho_habitual("calça"), "40")
+    modelo.turnos = [chamar("buscar_sugestoes", **(PEDIDO | {"tipo_de_peca": "Calças"}))]
+    await stylist.responder(CHAT_LIBERADO, "calça", CanalFalso())
+    assert vitrine.buscas[0][1] == "40"

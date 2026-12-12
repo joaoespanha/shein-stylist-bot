@@ -133,7 +133,9 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
                     await atender(
                         update,
                         contexto,
-                        lambda chat_id: stylist.responder_com_fotos(chat_id, legenda, envio),
+                        lambda chat_id: stylist.responder_com_fotos(
+                            chat_id, legenda, envio, CanalDoTelegram(contexto.bot, chat_id)
+                        ),
                     )
                 return
             # Num álbum, só a primeira mensagem agenda a resposta; legendas de outras fotos do

@@ -25,7 +25,13 @@ class ClienteFalso:
         return SimpleNamespace(
             stop_reason="end_turn",
             stop_details=None,
-            content=[SimpleNamespace(type="text", text=self.texto)],
+            content=[
+                SimpleNamespace(
+                    type="text",
+                    text=self.texto,
+                    model_dump=lambda **_: {"type": "text", "text": self.texto},
+                )
+            ],
             model="claude-sonnet-5-5",
             usage=SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000),
         )
@@ -82,3 +88,16 @@ async def test_custo_pelo_modelo_que_respondeu(tmp_path: Path) -> None:
     finally:
         del adaptador.PRECOS["modelo-de-reserva"]
     assert banco.custo_do_dia(DIA).total == Decimal("1.1")
+
+
+async def test_reescrita_do_resumo_registra_custo_como_resumo(tmp_path: Path) -> None:
+    modelo, _, banco = claude(tmp_path)
+    await modelo.reescrever_resumo("s", "pedido")
+    linha = banco._conexao.execute("SELECT uso FROM custos").fetchall()
+    assert linha == [("resumo",)]
+
+
+async def test_conversa_guarda_os_blocos_brutos(tmp_path: Path) -> None:
+    modelo, _, _ = claude(tmp_path)
+    turno = await modelo.conversar("s", [{"role": "user", "content": "oi"}], [], [], [], True)
+    assert turno.bruto == [{"type": "text", "text": "oi"}]

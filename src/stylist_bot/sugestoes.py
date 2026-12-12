@@ -14,6 +14,7 @@ from stylist_bot import moodboard
 from stylist_bot.banco import Banco
 from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
+from stylist_bot.perfil import chave_do_tamanho_habitual
 
 log = logging.getLogger(__name__)
 
@@ -181,11 +182,12 @@ def registrar_ferramenta(
         # E conta antes de chamar o scraper, que cobra mesmo quando falha.
         banco.registrar_busca(chat_id, dia, termo)
         categoria = str(argumentos["categoria"]).strip()
-        tipo = str(argumentos["tipo_de_peca"]).strip().lower()
         bruto = argumentos.get("preco_maximo")
         preco_maximo = Decimal(str(bruto)) if bruto not in (None, "") else None
         # Sem Tamanho habitual para o tipo de peça: busca sem filtro e pede para conferir.
-        habitual = banco.perfil_global(chat_id).get(f"tamanho habitual: {tipo}")
+        habitual = banco.perfil_global(chat_id).get(
+            chave_do_tamanho_habitual(str(argumentos["tipo_de_peca"]))
+        )
         tamanho = normalizar_tamanho(habitual) if habitual and habitual.strip() else None
         await canal.avisar(AVISO_GARIMPANDO)
         produtos = await vitrine.buscar(termo, tamanho, preco_maximo)
