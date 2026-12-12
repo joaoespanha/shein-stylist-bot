@@ -1,13 +1,17 @@
-"""Casca do Telegram: long polling, repassando /start, texto, fotos de gosto e prints."""
+"""Casca do Telegram: long polling, repassando /start, /meusgostos, texto, fotos de gosto e
+prints."""
 
 import asyncio
 import contextlib
+import functools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
+from datetime import timedelta
 from typing import Any, Literal
 
 from telegram import Document, InlineKeyboardButton, InlineKeyboardMarkup, PhotoSize, Update
 from telegram.constants import ChatAction
+from telegram.error import RetryAfter
 from telegram.ext import (
     Application,
     ApplicationHandlerStop,
@@ -19,6 +23,7 @@ from telegram.ext import (
     filters,
 )
 
+from stylist_bot import meus_gostos
 from stylist_bot.banco import Reacao
 from stylist_bot.carrinho import Print
 from stylist_bot.imagem import Imagem
@@ -26,6 +31,7 @@ from stylist_bot.reacoes import Toque
 from stylist_bot.stylist import ModeloIndisponivel, Stylist
 
 LIMITE_TELEGRAM = 4096
+LIMITE_DA_LEGENDA = 1024
 RESPOSTA_ERRO = "Deu um problema aqui do meu lado. Tenta de novo daqui a pouco?"
 ANALISAR = "analisar"
 TIPOS_DE_IMAGEM = {"image/jpeg", "image/png", "image/gif", "image/webp"}
@@ -260,9 +266,21 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             with contextlib.suppress(Exception):
                 await toque.answer(feito.aviso if feito is not None else MOODBOARD_SUMIU)
 
+    async def ao_meus_gostos(update: Update, contexto: Contexto) -> None:
+        chat = update.effective_chat
+        if chat is None:
+            return
+        for gosto in stylist.meus_gostos(chat.id) or []:
+            try:
+                await _mandar_gosto(contexto.bot, chat.id, gosto)
+            except Exception:
+                # Uma Categoria que o Telegram recusou não impede as outras de chegar.
+                log.exception("Não consegui mandar o gosto %r", gosto.titulo)
+
     app = Application.builder().token(token).build()
     app.add_handler(TypeHandler(Update, barrar_nao_liberados), group=-1)
     app.add_handler(CommandHandler("start", ao_start))
+    app.add_handler(CommandHandler("meusgostos", ao_meus_gostos))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ao_texto))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, ao_foto))
     app.add_handler(CallbackQueryHandler(ao_analisar, pattern=f"^{ANALISAR}$"))
@@ -285,6 +303,38 @@ async def _digitando(contexto: Contexto, chat_id: int) -> AsyncIterator[None]:
         yield
     finally:
         tarefa.cancel()
+
+
+async def _mandar_gosto(bot: Any, chat_id: int, gosto: meus_gostos.Gosto) -> None:
+    """Com Moodboard, o texto vai na legenda da foto; se não couber, a legenda é o nome da
+    Categoria e o texto vem logo depois. O Moodboard é montado aqui, fora do loop do bot, para a
+    primeira Categoria sair logo; se ele não monta ou a foto não vai, o texto vai sozinho."""
+    texto = gosto.texto
+    if gosto.referencias:
+        try:
+            moodboard = await asyncio.to_thread(meus_gostos.moodboard_de, gosto)
+            if moodboard is not None:
+                cabe = len(texto) <= LIMITE_DA_LEGENDA
+                legenda = texto if cabe else gosto.titulo[:LIMITE_DA_LEGENDA]
+                await _sem_flood(lambda: bot.send_photo(chat_id, moodboard.dados, caption=legenda))
+                if cabe:
+                    return
+        except Exception:
+            log.exception("Sem o Moodboard de %r: o texto vai sozinho", gosto.titulo)
+    for parte in _partir(texto):
+        await _sem_flood(functools.partial(bot.send_message, chat_id, parte))
+
+
+async def _sem_flood(enviar: Callable[[], Awaitable[Any]]) -> Any:
+    """Muitas mensagens seguidas no mesmo chat esbarram no controle de flood do Telegram:
+    espera o que ele pede e tenta de novo, uma vez."""
+    try:
+        return await enviar()
+    except RetryAfter as erro:
+        espera = erro.retry_after
+        segundos = espera.total_seconds() if isinstance(espera, timedelta) else float(espera)
+        await asyncio.sleep(segundos)
+        return await enviar()
 
 
 def partes_da_resposta(resposta: str | list[str] | None) -> list[str]:
