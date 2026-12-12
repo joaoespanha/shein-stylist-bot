@@ -33,6 +33,12 @@ class Item:
     preco: Decimal
     tamanho: str
     vendedor_nacional: bool
+    tipo_de_peca: str = ""
+    """No singular ("vestido", "calça"): é a chave do Tamanho habitual."""
+    descricao: str = ""
+    """Cor, modelagem, tecido: o texto do Sinal fraco que o item vira."""
+    categoria: str = ""
+    """A Categoria deduzida pela Faxina; vazia se ela não deduziu nenhuma."""
 
 
 @dataclass(frozen=True)
