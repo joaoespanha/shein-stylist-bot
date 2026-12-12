@@ -70,10 +70,6 @@ Escolha as {escolhidas} peças que mais combinam com o pedido e com o gosto dela
 Para cada uma, um motivo curto (uma frase) que fale com ela. Use só goodsId da lista."""
 
 
-class EscolhaInvalida(Exception):
-    """A escolha do modelo não seguiu o esquema."""
-
-
 @dataclass(frozen=True)
 class Produto:
     goods_id: str
@@ -97,6 +93,16 @@ class Produto:
 class Escolha:
     produto: Produto
     motivo: str
+    miniatura: Imagem | None = None
+    """A miniatura já baixada para a escolha, reaproveitada no Moodboard."""
+
+
+TIPOS_ACEITOS = {"image/jpeg", "image/png", "image/gif", "image/webp"}
+"""Os tipos de imagem que o Claude aceita."""
+
+
+def normalizar_tamanho(tamanho: str) -> str:
+    return tamanho.strip().upper()
 
 
 class Vitrine(Protocol):
@@ -170,19 +176,21 @@ def registrar_ferramenta(
         dia = hoje()
         if banco.buscas_no_dia(chat_id, dia) >= BUSCAS_POR_DIA:
             return Resultado(INSTRUCAO_LIMITE)
+        termo = str(argumentos["termo_de_busca"]).strip()
+        # Conta logo após conferir, sem await no meio: duas mensagens juntas não passam de 8.
+        # E conta antes de chamar o scraper, que cobra mesmo quando falha.
+        banco.registrar_busca(chat_id, dia, termo)
         categoria = str(argumentos["categoria"]).strip()
         tipo = str(argumentos["tipo_de_peca"]).strip().lower()
-        termo = str(argumentos["termo_de_busca"]).strip()
         bruto = argumentos.get("preco_maximo")
         preco_maximo = Decimal(str(bruto)) if bruto not in (None, "") else None
         # Sem Tamanho habitual para o tipo de peça: busca sem filtro e pede para conferir.
-        tamanho = banco.perfil_global(chat_id).get(f"tamanho habitual: {tipo}")
+        habitual = banco.perfil_global(chat_id).get(f"tamanho habitual: {tipo}")
+        tamanho = normalizar_tamanho(habitual) if habitual and habitual.strip() else None
         await canal.avisar(AVISO_GARIMPANDO)
-        # Conta antes de chamar: o scraper cobra mesmo quando falha.
-        banco.registrar_busca(chat_id, dia, termo)
         produtos = await vitrine.buscar(termo, tamanho, preco_maximo)
-        candidatos = filtrar(deduplicar_cores(produtos), tamanho, preco_maximo)[:CANDIDATOS]
-        if not candidatos:
+        lista_de_candidatos = candidatos(produtos, tamanho, preco_maximo)[:CANDIDATOS]
+        if not lista_de_candidatos:
             return Resultado(
                 f'Nada achado para "{termo}" no tamanho e orçamento dela. Conte isso a ela e '
                 "sugira outro termo ou orçamento."
@@ -197,13 +205,20 @@ def registrar_ferramenta(
             str(argumentos["pedido"]),
             resumo,
             referencias,
-            candidatos,
+            lista_de_candidatos,
         )
-        imagens = [await _baixar(baixador, e.produto.imagem) for e in escolhidas]
+        if not escolhidas:
+            return Resultado(
+                "Nada para mostrar: as fotos das peças não baixaram. Conte isso a ela e peça "
+                "para tentar de novo daqui a pouco."
+            )
+        imagens = [e.miniatura or Imagem("image/jpeg", b"") for e in escolhidas]
         texto = escrever(escolhidas, tamanho)
         await canal.enviar_moodboard(
             moodboard.montar([e.produto.preco for e in escolhidas], imagens), texto
         )
+        # Entra no histórico, para ela poder falar "gostei da 2" depois.
+        banco.guardar_mensagem(chat_id, "assistant", texto)
         return Resultado(
             "Ela já recebeu o Moodboard e esta lista com preços e links:\n\n"
             f"{texto}\n\nResponda só um comentário curto, sem repetir a lista nem os links."
@@ -212,12 +227,20 @@ def registrar_ferramenta(
     caixa.registrar(FERRAMENTA, buscar_sugestoes)
 
 
-async def _baixar(baixador: Baixador, url: str) -> Imagem:
+async def _baixar(baixador: Baixador, url: str) -> Imagem | None:
+    """A miniatura pronta para o Claude, ou None se não baixou ou veio num tipo que ele recusa."""
+    if not url:
+        return None
     try:
-        return await baixador.baixar(url)
+        imagem = await baixador.baixar(url)
     except Exception:
         log.warning("Não baixou a imagem %s", url)
-        return Imagem("image/jpeg", b"")
+        return None
+    tipo = "image/jpeg" if imagem.media_type == "image/jpg" else imagem.media_type
+    if not imagem.dados or tipo not in TIPOS_ACEITOS:
+        log.warning("Imagem %s veio vazia ou como %s", url, imagem.media_type)
+        return None
+    return Imagem(tipo, imagem.dados)
 
 
 def ler_item(item: Mapping[str, Any]) -> Produto:
@@ -247,12 +270,19 @@ def _tamanhos(atributos: object) -> frozenset[str] | None:
     if not isinstance(atributos, list) or not atributos:
         return None
     nomes = {
-        str(a.get("attr_value_name") or a.get("value") or "").strip()
+        normalizar_tamanho(str(a.get("attr_value_name") or a.get("value") or ""))
         for a in atributos
         if isinstance(a, dict)
     }
     nomes.discard("")
     return frozenset(nomes) or None
+
+
+def candidatos(
+    produtos: list[Produto], tamanho: str | None, preco_maximo: Decimal | None
+) -> list[Produto]:
+    """Filtra antes de deduplicar: se a cor mais barata não serve, outra cor ainda vale."""
+    return deduplicar_cores(filtrar(produtos, tamanho, preco_maximo))
 
 
 def deduplicar_cores(produtos: list[Produto]) -> list[Produto]:
@@ -287,40 +317,45 @@ async def escolher(
     referencias: list[Imagem],
     candidatos: list[Produto],
 ) -> list[Escolha]:
-    if len(candidatos) <= ESCOLHIDAS:
-        return [Escolha(p, "") for p in candidatos]
-    miniaturas = [await baixador.baixar(p.imagem) for p in candidatos]
+    """As 4 melhores com um motivo cada. Se a escolha falhar, as 4 mais baratas sem motivo:
+    a Busca já foi paga."""
+    baixados = [(p, await _baixar(baixador, p.imagem)) for p in candidatos]
+    com_foto = [(p, m) for p, m in baixados if m is not None]
+    if not com_foto:
+        return []
     lista = "\n".join(
         f"{i}. goodsId {p.goods_id}: {p.titulo} (R$ {moodboard.reais(p.preco)})"
-        for i, p in enumerate(candidatos, start=1)
+        for i, (p, _) in enumerate(com_foto, start=1)
     )
     texto = PEDIDO.format(
         pedido=pedido,
         resumo=resumo or "ainda vazio",
         referencias=len(referencias),
         candidatos=lista,
-        escolhidas=ESCOLHIDAS,
+        escolhidas=min(ESCOLHIDAS, len(com_foto)),
     )
-    bruta = await escolhedor.responder_com_imagens(
-        system, texto, [*referencias, *miniaturas], ESQUEMA
-    )
+    pares: list[tuple[str, str]] = []
     try:
+        bruta = await escolhedor.responder_com_imagens(
+            system, texto, [*referencias, *(m for _, m in com_foto)], ESQUEMA
+        )
         escolhas = json.loads(bruta)["escolhas"]
         pares = [(str(e["goodsId"]), str(e["motivo"])) for e in escolhas]
-    except (ValueError, KeyError, TypeError) as erro:
-        raise EscolhaInvalida(bruta[:200]) from erro
-    por_id = {p.goods_id: p for p in candidatos}
+    except Exception:
+        log.exception("Escolha das Sugestões falhou; ficam as mais baratas")
+    por_id = {p.goods_id: (p, m) for p, m in com_foto}
     escolhidas: list[Escolha] = []
     for goods_id, motivo in pares:
         if goods_id in por_id and all(e.produto.goods_id != goods_id for e in escolhidas):
-            escolhidas.append(Escolha(por_id[goods_id], motivo))
-    # Se o modelo inventou ou repetiu, completa com os mais baratos.
+            produto, miniatura = por_id[goods_id]
+            escolhidas.append(Escolha(produto, motivo, miniatura))
+    # Se o modelo inventou, repetiu ou falhou, completa com os mais baratos.
     usados = {e.produto.goods_id for e in escolhidas}
-    for p in sorted(candidatos, key=lambda p: p.preco):
+    for p, m in sorted(com_foto, key=lambda par: par[0].preco):
         if len(escolhidas) >= ESCOLHIDAS:
             break
         if p.goods_id not in usados:
-            escolhidas.append(Escolha(p, ""))
+            escolhidas.append(Escolha(p, "", m))
     return escolhidas[:ESCOLHIDAS]
 
 

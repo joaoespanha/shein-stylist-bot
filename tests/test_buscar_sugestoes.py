@@ -76,14 +76,13 @@ async def test_pedido_vira_moodboard_2x2_com_precos_e_links(
     assert not resultado.erro and "já recebeu o Moodboard" in resultado.texto
 
 
-async def test_nenhuma_sugestao_acima_do_orcamento_ou_repetida(
+async def test_nenhuma_sugestao_acima_do_orcamento(
     caminho_banco: Path, modelo: ModeloFalso
 ) -> None:
     stylist = preparar(caminho_banco, modelo)
     modelo.turnos = [chamar("buscar_sugestoes", **(PEDIDO | {"preco_maximo": 100}))]
     canal = CanalFalso()
     await stylist.responder(CHAT_LIBERADO, "até 100", canal)
-    pedido = modelo.chamadas_com_imagens[0].pedido if modelo.chamadas_com_imagens else ""
     _, texto = canal.moodboards[0]
     precos = [
         Decimal(linha.split("R$ ")[1].replace(",", "."))
@@ -91,9 +90,55 @@ async def test_nenhuma_sugestao_acima_do_orcamento_ou_repetida(
         if "R$ " in linha
     ]
     assert precos and all(p <= 100 for p in precos)
-    assert pedido.count("z250313762227") == 0  # relação não vai, só o goodsId único
-    ids = [linha for linha in pedido.splitlines() if "goodsId" in linha]
-    assert len(ids) == len(set(ids))
+
+
+async def test_so_uma_cor_por_produto_vai_para_a_escolha(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    stylist = preparar(caminho_banco, modelo)
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    await stylist.responder(CHAT_LIBERADO, "vestido", CanalFalso())
+    pedido = modelo.chamadas_com_imagens[0].pedido
+    relacao_por_id = {i["goodsId"]: i["productRelationId"] for i in itens_do_piloto()}
+    relacoes = [relacao_por_id[g] for g in relacao_por_id if f"goodsId {g}:" in pedido]
+    assert len(relacoes) == len(set(relacoes)) == 14
+
+
+async def test_lista_das_sugestoes_entra_no_historico(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    stylist = preparar(caminho_banco, modelo)
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    modelo.respostas = ["Olha essas!"]
+    canal = CanalFalso()
+    await stylist.responder(CHAT_LIBERADO, "quero vestido", canal)
+    historico = stylist.banco.ultimas_mensagens(CHAT_LIBERADO, 10)
+    assert historico[1] == ("assistant", canal.moodboards[0][1])
+    assert historico[-1] == ("assistant", "Olha essas!")
+
+
+async def test_busca_conta_antes_do_aviso(caminho_banco: Path, modelo: ModeloFalso) -> None:
+    stylist = preparar(caminho_banco, modelo)
+    contagens: list[int] = []
+
+    class CanalQueConta(CanalFalso):
+        async def avisar(self, texto: str) -> None:
+            contagens.append(stylist.banco.buscas_no_dia(CHAT_LIBERADO, HOJE))
+
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    await stylist.responder(CHAT_LIBERADO, "vestido", CanalQueConta())
+    assert contagens == [1]
+
+
+async def test_tamanho_habitual_minusculo_vai_normalizado(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    vitrine = VitrineDaFixture()
+    stylist = preparar(caminho_banco, modelo, vitrine)
+    stylist.banco.definir_no_perfil_global(CHAT_LIBERADO, "tamanho habitual: vestido", " m")
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    await stylist.responder(CHAT_LIBERADO, "vestido", CanalFalso())
+    assert vitrine.buscas[0][1] == "M"
 
 
 async def test_sem_tamanho_habitual_busca_sem_filtro_e_pede_confirmar(
@@ -164,12 +209,13 @@ async def test_sem_vitrine_nao_declara_a_ferramenta(
     assert "buscar_sugestoes" not in [f.nome for f in modelo.chamadas[0].ferramentas]
 
 
-async def test_sem_canal_a_busca_avisa_que_nao_tem_como_mandar(
+async def test_sem_canal_a_ferramenta_nao_e_oferecida(
     caminho_banco: Path, modelo: ModeloFalso
 ) -> None:
     stylist = preparar(caminho_banco, modelo)
     modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
     await stylist.responder(CHAT_LIBERADO, "vestido")
+    assert "buscar_sugestoes" not in [f.nome for f in modelo.chamadas[0].ferramentas]
     assert stylist.banco.buscas_no_dia(CHAT_LIBERADO, HOJE) == 0
 
 

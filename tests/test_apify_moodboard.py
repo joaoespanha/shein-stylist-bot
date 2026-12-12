@@ -7,6 +7,7 @@ from decimal import Decimal
 from pathlib import Path
 
 import httpx
+import pytest
 from PIL import Image
 from test_sugestoes import FIXTURE, produtos_do_piloto
 
@@ -83,3 +84,40 @@ def test_moodboard_com_imagem_quebrada_nao_falha() -> None:
     precos = [p.preco for p in produtos_do_piloto()[:4]]
     png = montar(precos, [Imagem("image/jpeg", b"lixo")] * 4)
     assert Image.open(io.BytesIO(png.dados)).size[0] > 0
+
+
+def _vitrine(tmp_path: Path, responder):  # type: ignore[no-untyped-def]
+    banco = Banco(tmp_path / "b.db")
+    cliente = httpx.AsyncClient(transport=httpx.MockTransport(responder))
+    return VitrineApify("t", banco, cliente, hoje=lambda: date(2026, 12, 12)), banco
+
+
+async def test_linha_malformada_e_pulada(tmp_path: Path) -> None:
+    linhas = [
+        {"rowType": "product", "goodsId": "1", "title": "t"},
+        *json.loads(FIXTURE.read_text()),
+    ]
+    vitrine, _ = _vitrine(tmp_path, lambda _: httpx.Response(200, json=linhas))
+    assert len(await vitrine.buscar("vestido", None, None)) == 20
+
+
+async def test_custo_registrado_mesmo_quando_a_chamada_cai(tmp_path: Path) -> None:
+    def cair(pedido: httpx.Request) -> httpx.Response:
+        raise httpx.ReadTimeout("demorou", request=pedido)
+
+    vitrine, banco = _vitrine(tmp_path, cair)
+    with pytest.raises(httpx.ReadTimeout):
+        await vitrine.buscar("vestido", None, None)
+    assert banco.custo_do_dia(date(2026, 12, 12)).buscas == 1
+
+
+async def test_preco_maximo_arredonda_para_cima(tmp_path: Path) -> None:
+    corpos: list[dict[str, object]] = []
+
+    def responder(pedido: httpx.Request) -> httpx.Response:
+        corpos.append(json.loads(pedido.content))
+        return httpx.Response(200, json=[])
+
+    vitrine, _ = _vitrine(tmp_path, responder)
+    await vitrine.buscar("vestido", None, Decimal("150.10"))
+    assert corpos[0]["maxPrice"] == 151

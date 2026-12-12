@@ -1,8 +1,9 @@
 """Adaptador do scraper: o actor `lentic_clockss/shein-scraper` do Apify, região br (ADR 0001)."""
 
+import logging
 from collections.abc import Callable
 from datetime import date
-from decimal import Decimal
+from decimal import ROUND_CEILING, Decimal
 
 import httpx
 
@@ -12,6 +13,8 @@ from stylist_bot.imagem import Imagem
 from stylist_bot.sugestoes import Produto, hoje_no_brasil
 
 ACTOR_URL = "https://api.apify.com/v2/acts/lentic_clockss~shein-scraper/run-sync-get-dataset-items"
+log = logging.getLogger(__name__)
+
 CUSTO_POR_BUSCA = Decimal("0.03")
 """Dólares por Busca, estimado no piloto (#1): US$ 0,11 em 4 execuções."""
 
@@ -44,20 +47,28 @@ class VitrineApify:
         if tamanho is not None:
             entrada["size"] = tamanho
         if preco_maximo is not None:
-            entrada["maxPrice"] = int(preco_maximo)
-        resposta = await self._cliente.post(
-            ACTOR_URL,
-            params={"timeout": 280},
-            json=entrada,
-            headers={"Authorization": f"Bearer {self._token}"},
-        )
-        self._banco.registrar_custo(self._hoje(), "apify", "busca", CUSTO_POR_BUSCA)
+            # Para cima: o filtro local (sugestoes.filtrar) confere o orçamento exato.
+            entrada["maxPrice"] = int(preco_maximo.to_integral_value(ROUND_CEILING))
+        try:
+            resposta = await self._cliente.post(
+                ACTOR_URL,
+                params={"timeout": 280},
+                json=entrada,
+                headers={"Authorization": f"Bearer {self._token}"},
+            )
+        finally:
+            # A execução do actor pode ter sido cobrada mesmo se a resposta não chegou.
+            self._banco.registrar_custo(self._hoje(), "apify", "busca", CUSTO_POR_BUSCA)
         resposta.raise_for_status()
-        return [
-            sugestoes.ler_item(item)
-            for item in resposta.json()
-            if isinstance(item, dict) and item.get("rowType", "product") == "product"
-        ]
+        produtos: list[Produto] = []
+        for item in resposta.json():
+            if not isinstance(item, dict) or item.get("rowType", "product") != "product":
+                continue
+            try:
+                produtos.append(sugestoes.ler_item(item))
+            except (KeyError, ValueError, TypeError, ArithmeticError):
+                log.warning("Item do scraper fora do formato: %.200r", item)
+        return produtos
 
 
 class BaixadorHttp:

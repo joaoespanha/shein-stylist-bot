@@ -28,9 +28,10 @@ from stylist_bot.sugestoes import hoje_no_brasil
 TipoDeImagem = Literal["image/jpeg", "image/png", "image/gif", "image/webp"]
 
 MODELO = "claude-sonnet-5-5"
-DOLARES_POR_MILHAO_DE_ENTRADA = Decimal("2")
-DOLARES_POR_MILHAO_DE_SAIDA = Decimal("10")
-"""Preço do Sonnet 5.5, para o log de custo por dia."""
+PRECOS: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
+}
+"""Dólares por milhão de tokens (entrada, saída), pelo modelo que de fato respondeu."""
 RESPOSTA_RECUSADA = "Essa eu não consigo responder. Me pergunta de outro jeito?"
 
 log = logging.getLogger(__name__)
@@ -52,9 +53,12 @@ class Claude:
         if self._banco is None:
             return
         entrada, saida = resposta.usage.input_tokens, resposta.usage.output_tokens
-        dolares = (
-            entrada * DOLARES_POR_MILHAO_DE_ENTRADA + saida * DOLARES_POR_MILHAO_DE_SAIDA
-        ) / 1_000_000
+        precos = PRECOS.get(resposta.model)
+        if precos is None:
+            # Modelo de reserva sem preço na tabela: estima como o principal e avisa.
+            log.warning("Sem preço para o modelo %s; estimado como %s", resposta.model, MODELO)
+            precos = PRECOS[MODELO]
+        dolares = (entrada * precos[0] + saida * precos[1]) / 1_000_000
         self._banco.registrar_custo(
             self._hoje(), "claude", uso, dolares, entrada=entrada, saida=saida
         )

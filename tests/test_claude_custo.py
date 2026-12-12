@@ -26,6 +26,7 @@ class ClienteFalso:
             stop_reason="end_turn",
             stop_details=None,
             content=[SimpleNamespace(type="text", text=self.texto)],
+            model="claude-sonnet-5-5",
             usage=SimpleNamespace(input_tokens=1_000_000, output_tokens=100_000),
         )
 
@@ -61,3 +62,23 @@ async def test_conversa_com_ferramentas_registra_custo_como_conversa(tmp_path: P
     await modelo.conversar("s", [{"role": "user", "content": "oi"}], [], [], [], True)
     linha = banco._conexao.execute("SELECT uso FROM custos").fetchall()
     assert linha == [("conversa",)]
+
+
+async def test_custo_pelo_modelo_que_respondeu(tmp_path: Path) -> None:
+    from stylist_bot import claude as adaptador
+
+    modelo, cliente, banco = claude(tmp_path)
+    original = cliente._criar
+
+    async def de_reserva(**pedido: Any) -> Any:
+        resposta = await original(**pedido)
+        resposta.model = "modelo-de-reserva"
+        return resposta
+
+    cliente.beta.messages.create = de_reserva
+    adaptador.PRECOS["modelo-de-reserva"] = (Decimal("1"), Decimal("1"))
+    try:
+        await modelo.responder("s", [{"role": "user", "content": "oi"}])
+    finally:
+        del adaptador.PRECOS["modelo-de-reserva"]
+    assert banco.custo_do_dia(DIA).total == Decimal("1.1")
