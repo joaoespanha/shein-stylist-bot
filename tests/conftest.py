@@ -58,7 +58,8 @@ class ModeloFalso:
     respostas: list[str] = field(default_factory=list)
     turnos: list[Turno] = field(default_factory=list)
     chamadas: list[Chamada] = field(default_factory=list)
-    resumos: list[str] = field(default_factory=list)
+    resumos: list[str | Exception] = field(default_factory=list)
+    """Respostas da reescrita do Resumo; uma Exception é levantada no lugar."""
     chamadas_sem_ferramentas: list[Chamada] = field(default_factory=list)
     leituras: list[dict[str, Any]] = field(default_factory=list)
     """O que o modelo "lê" nos prints, uma leitura por Faxina."""
@@ -90,9 +91,15 @@ class ModeloFalso:
         return Turno(f"resposta {len(self.chamadas)}")
 
     async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
-        self.chamadas_sem_ferramentas.append(Chamada(system, [dict(m) for m in mensagens]))  # type: ignore[misc]
+        raise AssertionError("a conversa usa conversar; o Resumo usa reescrever_resumo")
+
+    async def reescrever_resumo(self, system: str, pedido: str) -> str:
+        self.chamadas_sem_ferramentas.append(Chamada(system, [{"role": "user", "content": pedido}]))
         if self.resumos:
-            return self.resumos.pop(0)
+            resposta = self.resumos.pop(0)
+            if isinstance(resposta, Exception):
+                raise resposta
+            return resposta
         return f"resumo {len(self.chamadas_sem_ferramentas)}"
 
 

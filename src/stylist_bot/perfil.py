@@ -1,6 +1,7 @@
 """O Perfil visto pela conversa: Sinais, Referências, Resumo da Categoria e Perfil global."""
 
 import difflib
+import logging
 import unicodedata
 from typing import Any, Protocol
 
@@ -13,6 +14,11 @@ SINAIS_NA_REESCRITA = 30
 
 SEMELHANCA_MINIMA = 0.8
 
+MINUTOS_DA_FOTO = 30
+"""Por quanto tempo uma foto da conversa ainda serve como "a última foto" dela."""
+
+log = logging.getLogger(__name__)
+
 SYSTEM_DO_RESUMO = """\
 Você mantém o Resumo da Categoria de uma Usuária num bot de moda: um texto curto (no máximo \
 6 linhas) que destila o gosto dela nessa Categoria: o que gosta, o que evita, cores e Tamanho \
@@ -23,7 +29,9 @@ CAMPOS_DO_PERFIL_GLOBAL = ("tamanho habitual", "evita", "cartela", "estado")
 
 
 class ModeloDoResumo(Protocol):
-    async def responder(self, system: str, mensagens: list[Any]) -> str: ...
+    async def reescrever_resumo(self, system: str, pedido: str) -> str:
+        """Devolve o Resumo novo; levanta exceção em recusa ou falha."""
+        ...
 
 
 def normalizar(nome: str) -> str:
@@ -33,6 +41,12 @@ def normalizar(nome: str) -> str:
     )
     palavras = [p[:-1] if len(p) > 3 and p.endswith("s") else p for p in sem_acento.lower().split()]
     return " ".join(palavras)
+
+
+def chave_do_tamanho_habitual(tipo_de_peca: str) -> str:
+    """A chave do Perfil global para o Tamanho habitual de um tipo de peça ("calças" e "calça"
+    dão a mesma). Use também para ler."""
+    return f"tamanho habitual: {normalizar(tipo_de_peca)}"
 
 
 def categoria_parecida(nome: str, existentes: list[str]) -> str | None:
@@ -61,8 +75,11 @@ async def registrar_sinal(
     forca: Forca,
     motivo: str,
     referencia_id: int | None = None,
-) -> str:
-    """Guarda o Sinal no Histórico e reescreve o Resumo da Categoria; devolve o Resumo novo."""
+) -> str | None:
+    """Guarda o Sinal no Histórico e reescreve o Resumo da Categoria; devolve o Resumo novo.
+
+    Se a reescrita falhar ou vier vazia, o Sinal fica guardado, o Resumo antigo fica e a
+    função devolve None (o próximo Sinal refaz o Resumo com todo o Histórico)."""
     banco.registrar_sinal(chat_id, categoria, forca, motivo, referencia_id)
     visao = banco.categoria(chat_id, categoria, imagens=0)
     antigo = visao.resumo if visao else ""
@@ -73,9 +90,14 @@ async def registrar_sinal(
         f"Resumo atual: {antigo or '(ainda vazio)'}\n"
         f"Sinais (mais recentes primeiro):\n{linhas}"
     )
-    resumo = (
-        await modelo.responder(SYSTEM_DO_RESUMO, [{"role": "user", "content": pedido}])
-    ).strip()
+    try:
+        resumo = (await modelo.reescrever_resumo(SYSTEM_DO_RESUMO, pedido)).strip()
+    except Exception:
+        log.exception("Reescrita do Resumo de %r falhou", categoria)
+        return None
+    if not resumo:
+        log.warning("Reescrita do Resumo de %r veio vazia", categoria)
+        return None
     banco.definir_resumo(chat_id, categoria, resumo)
     return resumo
 
@@ -178,16 +200,44 @@ def registrar_ferramentas(
                 "chame com confirmou_categoria_nova=true."
             )
         imagens: list[Imagem | None] = []
+        origem = ""
         if argumentos.get("usar_ultima_imagem"):
-            imagens = list(imagens_da_mensagem or banco.ultimo_envio_de_imagens(chat_id))
+            if imagens_da_mensagem:
+                imagens = list(imagens_da_mensagem)
+            else:
+                envio = banco.envio_recente(chat_id, MINUTOS_DA_FOTO)
+                if envio is None:
+                    return Resultado(
+                        "Nada foi guardado: não há foto recente dela na conversa (fotos sem "
+                        "legenda viram print do carrinho). Peça para ela mandar a foto de novo "
+                        "com a legenda.",
+                        erro=True,
+                    )
+                imagens = list(envio.imagens)
+                origem = f" Usei a foto enviada em {envio.criado_em} (UTC); confirme com ela."
+        if imagens:
+            # O modelo às vezes repete a chamada numa mensagem seguinte, porque a conversa
+            # guarda só o texto: a mesma foto na mesma Categoria não vira outro Sinal.
+            imagens = [
+                i
+                for i in imagens
+                if i is None or not banco.tem_referencia_com_imagem(chat_id, nome, i)
+            ]
             if not imagens:
-                return Resultado("Nada foi guardado: não achei foto recente dela.", erro=True)
+                return Resultado(
+                    f'Essa foto já estava guardada em "{nome}"; nada novo foi gravado.'
+                )
         ids = [banco.guardar_referencia(chat_id, nome, descricao, i) for i in imagens or [None]]
         resumo = await registrar_sinal(
             banco, modelo, chat_id, nome, "forte", f"Disse que é o gosto dela: {descricao}", ids[0]
         )
+        sobre_o_resumo = (
+            f"Resumo da Categoria agora: {resumo}"
+            if resumo is not None
+            else "O Resumo da Categoria não foi refeito agora; será no próximo Sinal."
+        )
         return Resultado(
-            f'Guardado em "{nome}" ({len(ids)} Referência(s)). Resumo da Categoria agora: {resumo}'
+            f'Guardado em "{nome}" ({len(ids)} Referência(s)).{origem} {sobre_o_resumo}'
         )
 
     async def atualizar_perfil_global(argumentos: dict[str, Any]) -> Resultado:
@@ -197,10 +247,10 @@ def registrar_ferramentas(
             return Resultado(f"Campo inválido: {campo}", erro=True)
         chave = campo
         if campo == "tamanho habitual":
-            peca = str(argumentos.get("tipo_de_peca") or "").strip().lower()
+            peca = str(argumentos.get("tipo_de_peca") or "").strip()
             if not peca:
                 return Resultado("Tamanho habitual precisa do tipo de peça.", erro=True)
-            chave = f"tamanho habitual: {peca}"
+            chave = chave_do_tamanho_habitual(peca)
         if campo == "estado":
             valor = valor.upper()
         banco.definir_no_perfil_global(chat_id, chave, valor)
@@ -226,7 +276,7 @@ def registrar_ferramentas(
             chat_id,
             texto=argumentos.get("texto") or None,
             categoria=argumentos.get("categoria") or None,
-            limite=int(argumentos.get("limite") or 20),
+            limite=int(argumentos.get("limite", 20)),
         )
         if not sinais:
             return Resultado("Nenhum Sinal encontrado.")

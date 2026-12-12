@@ -77,7 +77,28 @@ class Claude:
             for b in resposta.content
             if b.type == "tool_use"
         ]
-        return Turno(_texto(resposta), chamadas)
+        # Os blocos voltam sem mudança na volta seguinte, pensamento incluído (exigido pela API
+        # dentro de uma volta com ferramentas).
+        bruto = [b.model_dump(mode="json", exclude_none=True) for b in resposta.content]
+        return Turno(_texto(resposta), chamadas, bruto)
+
+    async def reescrever_resumo(self, system: str, pedido: str) -> str:
+        try:
+            resposta = await self._cliente.beta.messages.create(
+                model=MODELO,
+                max_tokens=4000,
+                system=system,
+                messages=[{"role": "user", "content": pedido}],
+                output_config={"effort": "low"},
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.APIError as erro:
+            raise ModeloIndisponivel from erro
+        if resposta.stop_reason != "end_turn":
+            log.warning("Reescrita do Resumo parou em %s", resposta.stop_reason)
+            raise ModeloIndisponivel(f"reescrita do Resumo parou em {resposta.stop_reason}")
+        return _texto(resposta)
 
     async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
         conversa = _conversa(mensagens)
@@ -158,13 +179,17 @@ def _bloco_de_imagem(imagem: Imagem) -> BetaImageBlockParam:
 
 def _mensagens_do_passo(passo: Passo) -> list[BetaMessageParam]:
     """Uma volta já feita: o pedido de ferramentas do modelo e os resultados de cada uma."""
-    pedido: list[BetaContentBlockParam] = []
-    if passo.turno.texto:
-        pedido.append({"type": "text", "text": passo.turno.texto})
-    pedido.extend(
-        {"type": "tool_use", "id": c.id, "name": c.nome, "input": c.argumentos}
-        for c in passo.turno.chamadas
-    )
+    pedido: list[BetaContentBlockParam]
+    if passo.turno.bruto:
+        pedido = cast(list[BetaContentBlockParam], list(passo.turno.bruto))
+    else:
+        pedido = []
+        if passo.turno.texto:
+            pedido.append({"type": "text", "text": passo.turno.texto})
+        pedido.extend(
+            {"type": "tool_use", "id": c.id, "name": c.nome, "input": c.argumentos}
+            for c in passo.turno.chamadas
+        )
     resultados: list[BetaContentBlockParam] = []
     for r in passo.resultados:
         conteudo: list[BetaTextBlockParam | BetaImageBlockParam] = [

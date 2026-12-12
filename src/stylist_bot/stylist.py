@@ -1,5 +1,7 @@
 """O núcleo do bot: decide se responde, monta o prompt e guarda a conversa."""
 
+import asyncio
+from collections import defaultdict
 from typing import Protocol, TypedDict
 
 from stylist_bot import faxina, perfil
@@ -22,6 +24,13 @@ JANELA_DA_CONVERSA = 20
 
 LIMITE_DE_FERRAMENTAS_POR_MENSAGEM = 5
 """Quantas chamadas de ferramenta o modelo pode fazer por mensagem da Usuária."""
+
+RESPOSTA_VAZIA = "Me perdi aqui. Me fala de novo?"
+"""Quando o modelo devolve texto vazio duas vezes: nunca se manda nem se guarda vazio."""
+
+INSTRUCAO_RESPOSTA_VAZIA = (
+    "Sua última resposta veio vazia. Responda a ela agora em texto, curto, com o que já tem."
+)
 
 LIMITE_ATINGIDO = "Limite de ferramentas desta mensagem atingido: responda a ela com o que já tem."
 
@@ -58,7 +67,11 @@ class Modelo(Protocol):
         ...
 
     async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
-        """Uma chamada simples, sem ferramentas (ex.: reescrever o Resumo da Categoria)."""
+        """Uma chamada simples, sem ferramentas."""
+        ...
+
+    async def reescrever_resumo(self, system: str, pedido: str) -> str:
+        """Reescreve o Resumo da Categoria; levanta ModeloIndisponivel em recusa ou corte."""
         ...
 
     async def responder_em_json(
@@ -86,6 +99,7 @@ class Stylist:
         self.modelo = modelo
         self.persona = persona
         self.cambio = cambio
+        self._travas: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
 
     def liberado(self, chat_id: int) -> bool:
         """Só chats liberados são Usuárias."""
@@ -109,6 +123,10 @@ class Stylist:
         prints = self.banco.prints_pendentes(chat_id)
         if not prints:
             return faxina.SEM_PRINTS
+        async with self._travas[chat_id]:
+            return await self._faxina(chat_id, prints)
+
+    async def _faxina(self, chat_id: int, prints: list[Print]) -> str:
         perfil = self.banco.perfil_no_prompt(chat_id)
         bruta = await self.modelo.responder_em_json(
             montar_system(self.persona, perfil), faxina.PEDIDO, prints, faxina.ESQUEMA
@@ -131,6 +149,8 @@ class Stylist:
         janela: list[Mensagem] = [
             {"role": papel, "content": conteudo}
             for papel, conteudo in self.banco.ultimas_mensagens(chat_id, JANELA_DA_CONVERSA)
+            # A API recusa mensagem vazia no meio da conversa.
+            if conteudo.strip()
         ]
         # A API exige que a conversa abra com a Usuária.
         while janela and janela[0]["role"] != "user":
@@ -169,15 +189,23 @@ class Stylist:
         instrucao: str | None = None,
         imagens: list[Imagem] | None = None,
     ) -> str:
+        """Uma mensagem da Usuária de cada vez por chat: o álbum que responde depois de esperar
+        as fotos e uma mensagem nova não se cruzam, nem duas buscas ao mesmo tempo."""
+        async with self._travas[chat_id]:
+            return await self._conversar_na_vez(chat_id, texto, instrucao, imagens or [])
+
+    async def _conversar_na_vez(
+        self, chat_id: int, texto: str, instrucao: str | None, imagens: list[Imagem]
+    ) -> str:
         self.banco.guardar_mensagem(chat_id, "user", texto)
         system = montar_system(self.persona, self.banco.perfil_no_prompt(chat_id))
         if instrucao is not None:
             system = f"{system}\n\n{instrucao}"
-        imagens = imagens or []
         caixa = self._montar_caixa(chat_id, imagens)
         mensagens = self._janela_da_conversa(chat_id)
         passos: list[Passo] = []
         chamadas_feitas = 0
+        teimosias = 0
         while True:
             pode_chamar = chamadas_feitas < LIMITE_DE_FERRAMENTAS_POR_MENSAGEM
             turno = await self.modelo.conversar(
@@ -196,8 +224,23 @@ class Stylist:
                 resultados.append(await caixa.executar(chamada))
             passos.append(Passo(turno, resultados))
             if not pode_chamar:
-                # O modelo insistiu em chamar sem poder: não há como seguir a volta.
-                break
+                # Chamou sem poder: recebe o aviso de limite e tem mais uma volta para responder.
+                teimosias += 1
+                if teimosias > 1:
+                    break
         resposta = remover_emoji(turno.texto)
+        if not resposta.strip():
+            # Acontece às vezes depois de resultados de ferramenta: uma nova tentativa só de texto.
+            turno = await self.modelo.conversar(
+                f"{system}\n\n{INSTRUCAO_RESPOSTA_VAZIA}",
+                mensagens,
+                imagens,
+                caixa.declaracoes(),
+                list(passos),
+                False,
+            )
+            resposta = remover_emoji(turno.texto)
+        if not resposta.strip():
+            resposta = RESPOSTA_VAZIA
         self.banco.guardar_mensagem(chat_id, "assistant", resposta)
         return resposta

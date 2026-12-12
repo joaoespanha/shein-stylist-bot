@@ -48,6 +48,9 @@ class Turno:
 
     texto: str
     chamadas: list[ChamadaDeFerramenta] = field(default_factory=list)
+    bruto: list[dict[str, Any]] = field(default_factory=list, compare=False)
+    """Os blocos da resposta como o provedor mandou (pensamento incluído), para repetir a volta
+    sem mudar nada. Só o adaptador lê; vazio quando o Turno não veio de um modelo real."""
 
 
 @dataclass(frozen=True)

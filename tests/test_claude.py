@@ -95,3 +95,36 @@ async def test_recusa_na_conversa_vira_resposta_educada() -> None:
     turno = await modelo.conversar("s", [{"role": "user", "content": "x"}], [], [], [], True)
 
     assert turno.chamadas == [] and "consigo" in turno.texto
+
+
+async def test_turno_com_pensamento_e_repetido_sem_mudar_na_volta_seguinte() -> None:
+    modelo, cliente = claude(
+        {
+            "stop_reason": "tool_use",
+            "content": [
+                {"type": "thinking", "thinking": "", "signature": "SIG"},
+                {"type": "tool_use", "id": "t1", "name": "ver_categoria", "input": {"nome": "a"}},
+            ],
+        }
+    )
+    mensagens: list[Any] = [{"role": "user", "content": "oi"}]
+    turno = await modelo.conversar("s", mensagens, [], [], [], True)
+    passo = Passo(turno, [ResultadoDeFerramenta("t1", Resultado("ok"))])
+    cliente.resposta = {"stop_reason": "end_turn", "content": [{"type": "text", "text": "fim"}]}
+
+    await modelo.conversar("s", mensagens, [], [], [passo], True)
+
+    repetido = cliente.pedidos[-1]["messages"][1]["content"]
+    assert repetido[0] == {"type": "thinking", "thinking": "", "signature": "SIG"}
+    assert repetido[1]["type"] == "tool_use" and repetido[1]["id"] == "t1"
+
+
+async def test_recusa_na_reescrita_do_resumo_vira_erro() -> None:
+    import pytest
+
+    from stylist_bot.stylist import ModeloIndisponivel
+
+    modelo, _ = claude({"stop_reason": "refusal", "content": []})
+
+    with pytest.raises(ModeloIndisponivel):
+        await modelo.reescrever_resumo("s", "pedido")

@@ -12,6 +12,9 @@ from stylist_bot.imagem import Imagem
 Papel = Literal["user", "assistant"]
 Forca = Literal["fraco", "forte"]
 
+LIMITE_DE_SINAIS = 50
+"""O máximo de Sinais que uma busca devolve."""
+
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS usuarias (
     chat_id INTEGER PRIMARY KEY,
@@ -98,6 +101,12 @@ class VisaoDaCategoria:
 
 
 @dataclass(frozen=True)
+class EnvioDeFotos:
+    imagens: list[Imagem]
+    criado_em: str
+
+
+@dataclass(frozen=True)
 class Sinal:
     forca: Forca
     motivo: str
@@ -169,11 +178,15 @@ class Banco:
     def definir_no_perfil_global(self, chat_id: int, chave: str, valor: str) -> None:
         with self._conexao:
             self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
+            (bruto,) = self._conexao.execute(
+                "SELECT perfil_global FROM usuarias WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            # Em Python, não num caminho JSON: a chave pode ter aspas, espaço e acento.
+            perfil_global = json.loads(bruto)
+            perfil_global[chave] = valor
             self._conexao.execute(
-                # A chave vai entre aspas no caminho JSON, para aceitar espaço e acento.
-                """UPDATE usuarias SET perfil_global = json_set(perfil_global, '$."' || ? || '"', ?)
-                WHERE chat_id = ?""",
-                (chave, valor, chat_id),
+                "UPDATE usuarias SET perfil_global = ? WHERE chat_id = ?",
+                (json.dumps(perfil_global, ensure_ascii=False), chat_id),
             )
 
     def perfil_global(self, chat_id: int) -> dict[str, str]:
@@ -253,7 +266,8 @@ class Banco:
             consulta += " AND c.nome = ?"
             parametros.append(categoria)
         consulta += " ORDER BY s.id DESC LIMIT ?"
-        parametros.append(limite)
+        # LIMIT negativo no SQLite é "sem limite": a faixa fica sempre entre 1 e 50.
+        parametros.append(max(1, min(LIMITE_DE_SINAIS, limite)))
         return [
             Sinal(forca=forca, motivo=motivo, categoria=nome, criado_em=criado_em)
             for forca, motivo, nome, criado_em in self._conexao.execute(consulta, parametros)
@@ -290,6 +304,14 @@ class Banco:
             referencias.append(Referencia(descricao=descricao, imagem=imagem))
         return VisaoDaCategoria(nome=nome, resumo=resumo, referencias=referencias)
 
+    def tem_referencia_com_imagem(self, chat_id: int, categoria: str, imagem: Imagem) -> bool:
+        (quantas,) = self._conexao.execute(
+            """SELECT count(*) FROM referencias r JOIN categorias c ON c.id = r.categoria_id
+            WHERE r.chat_id = ? AND c.nome = ? AND r.imagem = ?""",
+            (chat_id, categoria, imagem.dados),
+        ).fetchone()
+        return bool(quantas)
+
     def guardar_imagem_da_conversa(self, chat_id: int, envio: str, imagem: Imagem) -> None:
         """Guarda uma foto que veio para a conversa; `envio` junta as fotos de um mesmo álbum."""
         with self._conexao:
@@ -299,13 +321,27 @@ class Banco:
                 (chat_id, envio, imagem.media_type, imagem.dados),
             )
 
-    def ultimo_envio_de_imagens(self, chat_id: int) -> list[Imagem]:
-        """As fotos do envio mais recente (uma foto ou um álbum inteiro), na ordem em que vieram."""
+    def envio_recente(self, chat_id: int, minutos: int) -> EnvioDeFotos | None:
+        """As fotos do envio mais recente (uma foto ou um álbum inteiro), se chegou há no máximo
+        `minutos` e nenhum print do carrinho chegou depois dele."""
         linha = self._conexao.execute(
-            "SELECT envio FROM imagens_da_conversa WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
+            """SELECT envio, criada_em FROM imagens_da_conversa WHERE chat_id = ?
+            ORDER BY id DESC LIMIT 1""",
             (chat_id,),
         ).fetchone()
-        return [] if linha is None else self.imagens_do_envio(chat_id, linha[0])
+        if linha is None:
+            return None
+        envio, criada_em = linha
+        (recente,) = self._conexao.execute(
+            "SELECT ? >= datetime('now', ?)", (criada_em, f"-{minutos} minutes")
+        ).fetchone()
+        (prints_depois,) = self._conexao.execute(
+            "SELECT count(*) FROM prints_pendentes WHERE chat_id = ? AND criado_em >= ?",
+            (chat_id, criada_em),
+        ).fetchone()
+        if not recente or prints_depois:
+            return None
+        return EnvioDeFotos(self.imagens_do_envio(chat_id, envio), criada_em)
 
     def imagens_do_envio(self, chat_id: int, envio: str) -> list[Imagem]:
         return [

@@ -153,10 +153,10 @@ async def test_em_calca_uso_40_atualiza_o_tamanho_habitual(
 
     await stylist.responder(CHAT_LIBERADO, "em calça uso 40")
 
-    assert stylist.banco.perfil_global(CHAT_LIBERADO) == {"tamanho habitual: calça": "40"}
+    assert stylist.banco.perfil_global(CHAT_LIBERADO) == {"tamanho habitual: calca": "40"}
     assert "confirm" not in resultado(modelo)
     await stylist.responder(CHAT_LIBERADO, "e aí")
-    assert "tamanho habitual: calça: 40" in modelo.chamadas[-1].system
+    assert "tamanho habitual: calca: 40" in modelo.chamadas[-1].system
 
 
 async def test_o_que_evita_e_regravado_inteiro(stylist: Stylist, modelo: ModeloFalso) -> None:
@@ -223,3 +223,138 @@ async def test_prompt_base_nao_cresce_com_o_numero_de_sinais(
     await stylist.responder(CHAT_LIBERADO, "oi de novo")
 
     assert modelo.chamadas[-1].system == antes
+
+
+def envelhecer_fotos(stylist: Stylist, minutos: int) -> None:
+    stylist.banco._conexao.execute(
+        "UPDATE imagens_da_conversa SET criada_em = datetime('now', ?)", (f"-{minutos} minutes",)
+    )
+
+
+async def test_foto_antiga_da_conversa_nao_vira_referencia_de_outra_categoria(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_foto(CHAT_LIBERADO, "m1", BLAZER)
+    await stylist.responder_com_fotos(CHAT_LIBERADO, "meu gosto pra praia", "m1")
+    envelhecer_fotos(stylist, 60 * 24 * 9)
+    modelo.turnos = [
+        chamar("guardar_referencia", categoria="trabalho", descricao="x", usar_ultima_imagem=True)
+    ]
+
+    await stylist.responder(CHAT_LIBERADO, "esse é meu gosto pra trabalho")
+
+    assert "Nada foi guardado" in resultado(modelo)
+    assert stylist.banco.categoria(CHAT_LIBERADO, "trabalho") is None
+
+
+async def test_print_do_carrinho_depois_da_foto_impede_usar_a_foto(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_foto(CHAT_LIBERADO, "m1", BLAZER)
+    await stylist.responder_com_fotos(CHAT_LIBERADO, "olha isso", "m1")
+    envelhecer_fotos(stylist, 2)
+    stylist.guardar_print(CHAT_LIBERADO, SAIA)
+    modelo.turnos = [
+        chamar("guardar_referencia", categoria="trabalho", descricao="x", usar_ultima_imagem=True)
+    ]
+
+    await stylist.responder(CHAT_LIBERADO, "esse é meu gosto pra trabalho")
+
+    assert "Nada foi guardado" in resultado(modelo)
+
+
+async def test_resultado_diz_a_data_da_foto_usada_de_mensagem_anterior(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_foto(CHAT_LIBERADO, "m1", BLAZER)
+    await stylist.responder_com_fotos(CHAT_LIBERADO, "olha isso", "m1")
+    modelo.turnos = [
+        chamar("guardar_referencia", categoria="trabalho", descricao="x", usar_ultima_imagem=True)
+    ]
+
+    await stylist.responder(CHAT_LIBERADO, "é meu gosto pra trabalho")
+
+    assert "foto enviada em" in resultado(modelo)
+
+
+async def test_falha_na_reescrita_do_resumo_guarda_e_avisa_sem_duplicar(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.banco.definir_resumo(CHAT_LIBERADO, "praia", "ama crochê")
+    modelo.resumos = [RuntimeError("529")]
+    modelo.turnos = [
+        chamar("guardar_referencia", categoria="praia", descricao="y", usar_ultima_imagem=False)
+    ]
+
+    await stylist.responder(CHAT_LIBERADO, "meu gosto pra praia: y")
+
+    texto = modelo.chamadas[-1].passos[-1].resultados[0].resultado
+    assert not texto.erro and "Guardado" in texto.texto
+    visao = stylist.banco.categoria(CHAT_LIBERADO, "praia")
+    assert visao is not None and visao.resumo == "ama crochê"
+
+
+async def test_reescrita_vazia_mantem_o_resumo_antigo(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    from stylist_bot import perfil
+
+    stylist.banco.definir_resumo(CHAT_LIBERADO, "praia", "ama crochê")
+    modelo.resumos = ["   "]
+
+    assert (
+        await perfil.registrar_sinal(stylist.banco, modelo, CHAT_LIBERADO, "praia", "forte", "amou")
+        is None
+    )
+    visao = stylist.banco.categoria(CHAT_LIBERADO, "praia")
+    assert visao is not None and visao.resumo == "ama crochê"
+
+
+async def test_chave_do_tamanho_habitual_normaliza_a_peca(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    from stylist_bot.perfil import chave_do_tamanho_habitual
+
+    modelo.turnos = [
+        chamar("atualizar_perfil_global", campo="tamanho habitual", tipo_de_peca=p, valor=v)
+        for p, v in [("Calças", "40"), ("calca", "42"), ('calça "skinny"', "38")]
+    ]
+
+    await stylist.responder(CHAT_LIBERADO, "em calça uso 40, não, 42")
+
+    assert chave_do_tamanho_habitual("calça") == "tamanho habitual: calca"
+    perfil_global = stylist.banco.perfil_global(CHAT_LIBERADO)
+    assert perfil_global["tamanho habitual: calca"] == "42"
+    assert perfil_global['tamanho habitual: calca "skinny"'] == "38"
+
+
+async def test_buscar_sinais_com_limite_fora_da_faixa_fica_entre_1_e_50(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    for n in range(60):
+        stylist.banco.registrar_sinal(CHAT_LIBERADO, "praia", "forte", f"sinal {n}")
+    modelo.turnos = [chamar("buscar_sinais", limite=n) for n in (-1, 0, 500)]
+
+    await stylist.responder(CHAT_LIBERADO, "tudo")
+
+    linhas = [len(p.resultados[0].resultado.texto.splitlines()) for p in modelo.chamadas[-1].passos]
+    assert linhas == [1, 1, 50]
+
+
+async def test_guardar_de_novo_a_mesma_foto_na_mesma_categoria_nao_duplica(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    # Visto no smoke test real: na mensagem seguinte o modelo chamou a ferramenta de novo
+    # "para confirmar", porque só o texto da resposta fica na conversa.
+    stylist.guardar_foto(CHAT_LIBERADO, "m1", BLAZER)
+    guardar = {"categoria": "trabalho", "descricao": "blazer", "usar_ultima_imagem": True}
+    modelo.turnos = [chamar("guardar_referencia", **guardar)]
+    await stylist.responder_com_fotos(CHAT_LIBERADO, "meu gosto pra trabalho", "m1")
+    modelo.turnos = [chamar("guardar_referencia", **guardar)]
+
+    await stylist.responder(CHAT_LIBERADO, "o que você sabe do meu gosto pra trabalho?")
+
+    assert "já estava guardad" in resultado(modelo)
+    visao = stylist.banco.categoria(CHAT_LIBERADO, "trabalho")
+    assert visao is not None and len(visao.referencias) == 1
+    assert len(stylist.banco.buscar_sinais(CHAT_LIBERADO)) == 1

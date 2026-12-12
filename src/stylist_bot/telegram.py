@@ -106,24 +106,35 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         if destino_da_foto(legenda, album, destinos) == "conversa":
             envio = album or f"mensagem-{mensagem.message_id}"
             stylist.guardar_foto(chat.id, envio, Imagem(media_type=media_type, dados=dados))
-            if not legenda:
-                return  # mais uma foto de um álbum que já vai para a conversa
-            texto_da_legenda = legenda
+            if album is None:
+                if legenda:
+                    await atender(
+                        update,
+                        contexto,
+                        lambda chat_id: stylist.responder_com_fotos(chat_id, legenda, envio),
+                    )
+                return
+            # Num álbum, só a primeira mensagem agenda a resposta; legendas de outras fotos do
+            # mesmo álbum entram nessa resposta em vez de abrir outra.
+            legendas: dict[str, list[str]] = dados_do_chat.setdefault("legendas_dos_albuns", {})
+            ja_agendado = album in legendas
+            legendas.setdefault(album, [])
+            if legenda:
+                legendas[album].append(legenda)
+            if ja_agendado:
+                return
 
-            async def responder() -> None:
-                if album is not None:
-                    await asyncio.sleep(ESPERA_DO_ALBUM)
+            async def responder_ao_album() -> None:
+                await asyncio.sleep(ESPERA_DO_ALBUM)
+                texto = "\n".join(legendas.get(album, []))
                 await atender(
                     update,
                     contexto,
-                    lambda chat_id: stylist.responder_com_fotos(chat_id, texto_da_legenda, envio),
+                    lambda chat_id: stylist.responder_com_fotos(chat_id, texto, album),
                 )
 
-            if album is None:
-                await responder()
-            else:
-                # Não bloqueia: as outras fotos do álbum precisam ser recebidas nesse meio-tempo.
-                contexto.application.create_task(responder(), update=update)
+            # Não bloqueia: as outras fotos do álbum precisam ser recebidas nesse meio-tempo.
+            contexto.application.create_task(responder_ao_album(), update=update)
             return
         quantos = stylist.guardar_print(chat.id, Print(media_type=media_type, dados=dados))
         if quantos is None:
