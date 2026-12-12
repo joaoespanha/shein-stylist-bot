@@ -230,3 +230,26 @@ async def test_prints_sem_carrinho_pedem_outro_print_e_sao_descartados(
 
     assert "Não achei itens do carrinho" in faxina
     assert stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 1
+
+
+def _campos_seguem_o_esquema(valor: Any, esquema: dict[str, Any], caminho: str = "$") -> None:
+    """Confere os campos de cada objeto contra o esquema (o modelo falso não valida nada)."""
+    if esquema.get("type") == "object":
+        assert set(valor) == set(esquema["properties"]) == set(esquema["required"]), caminho
+        for chave, sub in esquema["properties"].items():
+            _campos_seguem_o_esquema(valor[chave], sub, f"{caminho}.{chave}")
+    elif esquema.get("type") == "array":
+        for n, elemento in enumerate(valor):
+            _campos_seguem_o_esquema(elemento, esquema["items"], f"{caminho}[{n}]")
+
+
+def test_o_esquema_pede_ao_modelo_todo_campo_que_a_faxina_le() -> None:
+    from stylist_bot import faxina
+
+    roteirizada = leitura(
+        [item(1, "Vestido midi", 59.90)], cortar=[{"item": 1, "motivo": "repetido"}]
+    )
+    roteirizada["repetidos"] = [{"itens": [1], "comentario": "c"}]
+    roteirizada["looks"] = [{"itens": [1], "ocasiao": "praia", "comentario": "c"}]
+
+    _campos_seguem_o_esquema(roteirizada, faxina.ESQUEMA)
