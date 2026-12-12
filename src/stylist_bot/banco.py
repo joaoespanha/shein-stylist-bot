@@ -155,6 +155,14 @@ CREATE TABLE IF NOT EXISTS leituras_iniciais (
 );
 """
 
+ESQUEMA_DA_COLORACAO = """
+CREATE TABLE IF NOT EXISTS coloracoes_em_andamento (
+    chat_id INTEGER PRIMARY KEY,
+    respostas TEXT NOT NULL DEFAULT '{}',
+    atualizada_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
 
 @dataclass(frozen=True)
 class Pendencia:
@@ -242,6 +250,7 @@ class Banco:
         self._conexao.executescript(ESQUEMA_CUSTOS)
         self._conexao.executescript(ESQUEMA_DO_CARRINHO)
         self._conexao.executescript(ESQUEMA_DOS_MOODBOARDS)
+        self._conexao.executescript(ESQUEMA_DA_COLORACAO)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -467,6 +476,36 @@ class Banco:
         with self._conexao:
             self._conexao.execute(
                 "INSERT OR IGNORE INTO leituras_iniciais (chat_id) VALUES (?)", (chat_id,)
+            )
+
+    def iniciar_coloracao(self, chat_id: int) -> None:
+        """Abre o quiz da coloração do zero, descartando um anterior."""
+        with self._conexao:
+            self._conexao.execute(
+                "INSERT OR REPLACE INTO coloracoes_em_andamento (chat_id) VALUES (?)", (chat_id,)
+            )
+
+    def coloracao_em_andamento(self, chat_id: int, minutos: int) -> dict[str, str] | None:
+        """As respostas do quiz aberto, se teve movimento há no máximo `minutos`."""
+        linha = self._conexao.execute(
+            """SELECT respostas FROM coloracoes_em_andamento
+            WHERE chat_id = ? AND atualizada_em >= datetime('now', ?)""",
+            (chat_id, f"-{minutos} minutes"),
+        ).fetchone()
+        return None if linha is None else cast(dict[str, str], json.loads(linha[0]))
+
+    def guardar_resposta_do_quiz(self, chat_id: int, respostas: dict[str, str]) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                """UPDATE coloracoes_em_andamento SET respostas = ?, atualizada_em = datetime('now')
+                WHERE chat_id = ?""",
+                (json.dumps(respostas, ensure_ascii=False), chat_id),
+            )
+
+    def encerrar_coloracao(self, chat_id: int) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                "DELETE FROM coloracoes_em_andamento WHERE chat_id = ?", (chat_id,)
             )
 
     def resolver_pendencia(self, chat_id: int, sugerida: str, categoria: str) -> int:

@@ -187,9 +187,15 @@ class Claude:
         return _texto(resposta)
 
     async def responder_com_imagens(
-        self, system: str, pedido: str, imagens: list[Imagem], esquema: dict[str, object]
+        self,
+        system: str,
+        pedido: str,
+        imagens: list[Imagem],
+        esquema: dict[str, object],
+        uso: str = "escolha",
     ) -> str:
-        """Escolha das Sugestões: olha Referências e miniaturas e responde no esquema."""
+        """Escolha das Sugestões (Referências e miniaturas) ou coloração (a selfie): olha as
+        imagens e responde no esquema. `uso` nomeia a chamada no log de custo."""
         conteudo: list[BetaContentBlockParam] = [_bloco_de_imagem(i) for i in imagens]
         conteudo.append({"type": "text", "text": pedido})
         try:
@@ -207,10 +213,10 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
-        self._registrar_custo("escolha", resposta)
+        self._registrar_custo(uso, resposta)
         if resposta.stop_reason != "end_turn":
-            log.warning("Escolha parou em %s: %s", resposta.stop_reason, resposta.stop_details)
-            raise ModeloIndisponivel(f"escolha das Sugestões parou em {resposta.stop_reason}")
+            log.warning("%s parou em %s: %s", uso, resposta.stop_reason, resposta.stop_details)
+            raise ModeloIndisponivel(f"{uso} parou em {resposta.stop_reason}")
         return _texto(resposta)
 
 

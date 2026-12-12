@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Protocol, TypedDict
 
-from stylist_bot import meus_gostos, perfil, raio_x, reacoes, sugestoes
+from stylist_bot import cartela, coloracao, meus_gostos, perfil, raio_x, reacoes, sugestoes
 from stylist_bot.banco import Banco, MoodboardEnviado, Papel, Reacao
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
@@ -87,9 +87,15 @@ class Modelo(Protocol):
         ...
 
     async def responder_com_imagens(
-        self, system: str, pedido: str, imagens: list[Imagem], esquema: dict[str, object]
+        self,
+        system: str,
+        pedido: str,
+        imagens: list[Imagem],
+        esquema: dict[str, object],
+        uso: str = "escolha",
     ) -> str:
-        """Olha as imagens (Referências e miniaturas) e responde um JSON no esquema."""
+        """Olha as imagens (Referências e miniaturas, ou a selfie) e responde um JSON no
+        esquema. `uso` é o nome da chamada no log de custo."""
         ...
 
 
@@ -273,6 +279,76 @@ class Stylist:
         if not self.liberado(chat_id):
             return None
         return meus_gostos.montar(self.banco, chat_id)
+
+    def iniciar_coloracao(self, chat_id: int) -> coloracao.Pergunta | None:
+        """/coloracao: abre o quiz do zero e devolve a primeira pergunta."""
+        if not self.liberado(chat_id):
+            return None
+        self.banco.iniciar_coloracao(chat_id)
+        return coloracao.PERGUNTAS[0]
+
+    def responder_quiz(
+        self, chat_id: int, chave: str, codigo: str
+    ) -> coloracao.Pergunta | str | None:
+        """Toque num botão do quiz: devolve a próxima pergunta ou, no fim, o pedido da selfie.
+
+        Botão de outra pergunta (um quiz antigo) ou opção que não existe repete a da vez. Sem
+        await nem Claude: não precisa da trava do chat."""
+        if not self.liberado(chat_id):
+            return None
+        respostas = self.banco.coloracao_em_andamento(chat_id, coloracao.MINUTOS_DA_COLORACAO)
+        if respostas is None:
+            return coloracao.QUIZ_EXPIRADO
+        da_vez = coloracao.proxima_pergunta(respostas)
+        if da_vez is None:
+            return coloracao.PEDIR_SELFIE
+        if chave != da_vez.chave or not coloracao.opcao_valida(da_vez, codigo):
+            return da_vez
+        respostas[chave] = codigo
+        self.banco.guardar_resposta_do_quiz(chat_id, respostas)
+        return coloracao.proxima_pergunta(respostas) or coloracao.PEDIR_SELFIE
+
+    def esperando_selfie(self, chat_id: int) -> bool:
+        """O quiz está completo e aberto: a próxima foto dela é a selfie."""
+        if not self.liberado(chat_id):
+            return False
+        respostas = self.banco.coloracao_em_andamento(chat_id, coloracao.MINUTOS_DA_COLORACAO)
+        return respostas is not None and coloracao.proxima_pergunta(respostas) is None
+
+    async def analisar_selfie(
+        self, chat_id: int, selfie: Imagem
+    ) -> coloracao.Coloracao | str | None:
+        """A selfie, com o quiz já respondido, vira estação, Cartela e cores a evitar.
+
+        A selfie só existe nesta chamada: não vai para o banco, nem para a conversa, nem para o
+        log. Fica o resultado, em texto, no Perfil global e na conversa."""
+        if not self.liberado(chat_id):
+            return None
+        # A trava cobre a chamada do Claude e as escritas no Perfil global e na conversa. Só a
+        # casca do Telegram chama isto, nunca algo já dentro da trava.
+        async with self._travas[chat_id]:
+            respostas = self.banco.coloracao_em_andamento(chat_id, coloracao.MINUTOS_DA_COLORACAO)
+            if respostas is None or coloracao.proxima_pergunta(respostas) is not None:
+                return coloracao.QUIZ_EXPIRADO
+            system = montar_system(self.persona, self.banco.perfil_no_prompt(chat_id))
+            bruta = await self.modelo.responder_com_imagens(
+                f"{system}\n\n{coloracao.INSTRUCAO}",
+                coloracao.pedido(respostas),
+                [selfie],
+                coloracao.ESQUEMA,
+                uso="coloracao",
+            )
+            leitura = coloracao.ler(bruta)
+            if leitura is None:
+                return coloracao.SELFIE_NAO_DEU
+            texto = remover_emoji(coloracao.escrever(leitura))
+            self.banco.definir_no_perfil_global(chat_id, "cartela", coloracao.no_perfil(leitura))
+            self.banco.encerrar_coloracao(chat_id)
+            self.banco.guardar_mensagem(chat_id, "user", "[Mandou a selfie para a coloração]")
+            self.banco.guardar_mensagem(chat_id, "assistant", texto)
+            return coloracao.Coloracao(
+                texto, cartela.desenhar(leitura.estacao, leitura.cores, leitura.evitar)
+            )
 
     def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
         """Guarda uma foto que veio para a conversa (não para o Raio-X). `envio` junta as fotos
