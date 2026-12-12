@@ -14,7 +14,7 @@ from stylist_bot.imagem import Imagem
 Papel = Literal["user", "assistant"]
 Forca = Literal["fraco", "forte"]
 Origem = Literal["declarado", "carrinho"]
-"""De onde veio um valor do Perfil global: ela disse, ou a Faxina deduziu dos prints."""
+"""De onde veio um valor do Perfil global: ela disse, ou o Raio-X deduziu dos prints."""
 Reacao = Literal["amei", "nao_curti"]
 
 LIMITE_DE_SINAIS = 50
@@ -273,7 +273,7 @@ class Banco:
         return PerfilNoPrompt(perfil_global=json.loads(perfil_global), categorias=categorias)
 
     def guardar_print(self, chat_id: int, print_: Print) -> int:
-        """Guarda um print à espera da Faxina e devolve quantos estão esperando."""
+        """Guarda um print à espera do Raio-X e devolve quantos estão esperando."""
         with self._conexao:
             self._conexao.execute(
                 "INSERT INTO prints_pendentes (chat_id, media_type, dados) VALUES (?, ?, ?)",
@@ -285,7 +285,7 @@ class Banco:
         return int(quantos)
 
     def prints_pendentes(self, chat_id: int) -> list[tuple[int, Print]]:
-        """Os prints à espera da Faxina, com o id de cada um para descartar só esses."""
+        """Os prints à espera do Raio-X, com o id de cada um para descartar só esses."""
         return [
             (int(id_), Print(media_type=media_type, dados=bytes(dados)))
             for id_, media_type, dados in self._conexao.execute(
@@ -295,7 +295,7 @@ class Banco:
         ]
 
     def descartar_prints(self, chat_id: int, ids: list[int]) -> None:
-        """Descarta só os prints que a Faxina leu: um que chegou no meio dela fica esperando."""
+        """Descarta só os prints que o Raio-X leu: um que chegou no meio dele fica esperando."""
         with self._conexao:
             self._conexao.executemany(
                 "DELETE FROM prints_pendentes WHERE chat_id = ? AND id = ?",

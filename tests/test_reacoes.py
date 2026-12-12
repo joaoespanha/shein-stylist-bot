@@ -412,7 +412,7 @@ async def test_item_ruim_na_chamada_nao_impede_os_bons_e_e_contado_um_a_um(
 async def test_toque_espera_a_trava_do_chat(caminho_banco: Path, modelo: ModeloFalso) -> None:
     stylist, canal = await busca_feita(caminho_banco, modelo, candidatos_do_piloto()[:4])
     trava = stylist._travas[CHAT_LIBERADO]
-    # Faz o papel de uma conversa ou Faxina em andamento neste chat.
+    # Faz o papel de uma conversa ou Raio-X em andamento neste chat.
     await trava.acquire()
 
     tarefa = asyncio.create_task(

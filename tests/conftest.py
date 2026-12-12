@@ -65,7 +65,7 @@ class ModeloFalso:
     """Respostas da reescrita do Resumo; uma Exception é levantada no lugar."""
     chamadas_sem_ferramentas: list[Chamada] = field(default_factory=list)
     leituras: list[dict[str, Any]] = field(default_factory=list)
-    """O que o modelo "lê" nos prints, uma leitura por Faxina."""
+    """O que o modelo "lê" nos prints, uma leitura por Raio-X."""
     chamadas_com_prints: list[ChamadaComPrints] = field(default_factory=list)
     escolhas: list[list[str]] = field(default_factory=list)
     """goodsIds que o modelo escolhe, uma lista por Busca (vazia = deixa completar)."""

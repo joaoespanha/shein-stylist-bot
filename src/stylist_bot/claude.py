@@ -177,7 +177,7 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
-        self._registrar_custo("faxina", resposta)
+        self._registrar_custo("raio_x", resposta)
         if resposta.stop_reason != "end_turn":
             # Recusa ou corte no meio: o JSON não vem completo.
             log.warning(
