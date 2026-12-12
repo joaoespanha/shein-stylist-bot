@@ -64,6 +64,10 @@ _Avoid_: pesquisa, consulta, scraping
 Uma colagem de imagens de Sugestões ou Referências, com o preço em cada peça.
 _Avoid_: colagem, grade, galeria
 
+**Reação**:
+O amei (❤️) ou não curti (👎) que a Usuária dá a uma Sugestão de um Moodboard, por botão ou em texto, com motivo opcional. Vira um Sinal forte na Categoria do Moodboard e, no amei, uma Referência com a imagem do produto.
+_Avoid_: like, voto, avaliação
+
 **Envio semanal**:
 O Moodboard de Sugestões que o bot manda sem ser pedido, uma vez por semana, para uma Categoria de cada vez.
 _Avoid_: newsletter, notificação

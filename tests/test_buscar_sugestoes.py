@@ -1,13 +1,13 @@
 """A ferramenta buscar_sugestoes no laço da conversa, com a fixture do piloto e sem crédito."""
 
 import io
-from dataclasses import dataclass, field
 from decimal import Decimal
 from pathlib import Path
 
 from conftest import (
     CHAT_LIBERADO,
     HOJE,
+    CanalFalso,
     ModeloFalso,
     VitrineDaFixture,
     chamar,
@@ -27,18 +27,6 @@ PEDIDO = {
     "termo_de_busca": "vestido midi floral",
     "preco_maximo": 150,
 }
-
-
-@dataclass
-class CanalFalso:
-    avisos: list[str] = field(default_factory=list)
-    moodboards: list[tuple[Imagem, str]] = field(default_factory=list)
-
-    async def avisar(self, texto: str) -> None:
-        self.avisos.append(texto)
-
-    async def enviar_moodboard(self, moodboard: Imagem, texto: str) -> None:
-        self.moodboards.append((moodboard, texto))
 
 
 def preparar(caminho_banco: Path, modelo: ModeloFalso, vitrine: VitrineDaFixture | None = None):  # type: ignore[no-untyped-def]

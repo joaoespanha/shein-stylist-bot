@@ -11,7 +11,7 @@ from typing import Any, Protocol
 from zoneinfo import ZoneInfo
 
 from stylist_bot import moodboard
-from stylist_bot.banco import Banco
+from stylist_bot.banco import Banco, SugestaoDoMoodboard
 from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
 from stylist_bot.perfil import chave_do_tamanho_habitual
@@ -127,7 +127,12 @@ class Canal(Protocol):
 
     async def avisar(self, texto: str) -> None: ...
 
-    async def enviar_moodboard(self, moodboard: Imagem, texto: str) -> None: ...
+    async def enviar_moodboard(
+        self, moodboard: Imagem, texto: str, moodboard_id: int, pecas: int
+    ) -> list[int]:
+        """Manda o Moodboard com os botões de Reação das `pecas` Sugestões; devolve os ids das
+        mensagens enviadas, para achar o Moodboard quando ela responder a uma delas."""
+        ...
 
 
 FERRAMENTA = Ferramenta(
@@ -216,9 +221,28 @@ def registrar_ferramenta(
             )
         imagens = [e.miniatura or Imagem("image/jpeg", b"") for e in escolhidas]
         texto = escrever(escolhidas, tamanho)
-        await canal.enviar_moodboard(
-            moodboard.montar([e.produto.preco for e in escolhidas], imagens), texto
+        # Guardado antes de enviar: os botões de Reação levam o id do Moodboard.
+        moodboard_id = banco.guardar_moodboard(
+            chat_id,
+            categoria,
+            [
+                SugestaoDoMoodboard(
+                    e.produto.goods_id,
+                    e.produto.titulo,
+                    e.produto.preco,
+                    e.produto.url,
+                    e.miniatura,
+                )
+                for e in escolhidas
+            ],
         )
+        mensagens = await canal.enviar_moodboard(
+            moodboard.montar([e.produto.preco for e in escolhidas], imagens),
+            texto,
+            moodboard_id,
+            len(escolhidas),
+        )
+        banco.ligar_mensagens_ao_moodboard(chat_id, moodboard_id, mensagens)
         # Entra no histórico, para ela poder falar "gostei da 2" depois.
         banco.guardar_mensagem(chat_id, "assistant", texto)
         return Resultado(
