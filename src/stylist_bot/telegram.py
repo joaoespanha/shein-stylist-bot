@@ -22,6 +22,7 @@ from telegram.ext import (
 from stylist_bot.banco import Reacao
 from stylist_bot.carrinho import Print
 from stylist_bot.imagem import Imagem
+from stylist_bot.reacoes import Toque
 from stylist_bot.stylist import ModeloIndisponivel, Stylist
 
 LIMITE_TELEGRAM = 4096
@@ -35,6 +36,7 @@ REAGIR = "reacao"
 ROTULOS_DAS_REACOES: dict[Reacao, str] = {"amei": "❤️", "nao_curti": "👎"}
 REACOES: dict[str, Reacao] = {"amei": "amei", "nao_curti": "nao_curti"}
 MOODBOARD_SUMIU = "Não achei esse Moodboard por aqui."
+BOTAO_INVALIDO = "Esse botão não funciona mais."
 
 log = logging.getLogger(__name__)
 
@@ -229,26 +231,34 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         """Toque em ❤️ ou 👎 de uma Sugestão: Sinal forte direto, sem passar pela conversa."""
         toque = update.callback_query
         chat = update.effective_chat
-        if toque is None or chat is None or toque.data is None:
+        if toque is None:
             return
-        partes = toque.data.split(":")
-        if len(partes) != 4 or partes[3] not in REACOES:
-            return
-        moodboard_id, numero, reacao = int(partes[1]), int(partes[2]), REACOES[partes[3]]
-        # A resposta e o teclado vêm depois de gravar: só confirmam o que foi gravado. Um toque
-        # que esperou a trava pode chegar velho demais para o Telegram aceitar a resposta.
-        feito = await stylist.reagir(chat.id, moodboard_id, numero, reacao)
-        if feito is None:
+        lido = _ler_botao(toque.data)
+        if chat is None or lido is None:
+            # Todo toque é respondido, senão o botão fica girando.
             with contextlib.suppress(Exception):
-                await toque.answer(MOODBOARD_SUMIU)
+                await toque.answer(BOTAO_INVALIDO)
             return
-        with contextlib.suppress(Exception):
-            await toque.answer(feito.aviso)
-        # Repetir a mesma Reação não muda o teclado, e o Telegram recusa a edição igual.
-        with contextlib.suppress(Exception):
-            await toque.edit_message_reply_markup(
-                reply_markup=teclado_de_reacoes(moodboard_id, feito.reacoes)
-            )
+        moodboard_id, numero, reacao = lido
+        respondido = False
+
+        async def confirmar(feito: Toque) -> None:
+            """Chamado logo que o Sinal está gravado, antes da reescrita do Resumo. Um toque que
+            esperou a trava pode chegar velho demais para o Telegram aceitar a resposta."""
+            nonlocal respondido
+            respondido = True
+            with contextlib.suppress(Exception):
+                await toque.answer(feito.aviso)
+            # Repetir a mesma Reação não muda o teclado, e o Telegram recusa a edição igual.
+            with contextlib.suppress(Exception):
+                await toque.edit_message_reply_markup(
+                    reply_markup=teclado_de_reacoes(moodboard_id, feito.reacoes)
+                )
+
+        feito = await stylist.reagir(chat.id, moodboard_id, numero, reacao, confirmar)
+        if not respondido:
+            with contextlib.suppress(Exception):
+                await toque.answer(feito.aviso if feito is not None else MOODBOARD_SUMIU)
 
     app = Application.builder().token(token).build()
     app.add_handler(TypeHandler(Update, barrar_nao_liberados), group=-1)
@@ -281,6 +291,17 @@ def partes_da_resposta(resposta: str | list[str] | None) -> list[str]:
     """Uma resposta pode ter várias mensagens (a Faxina e a Leitura de estilo): saem em ordem."""
     mensagens = [resposta] if isinstance(resposta, str) else resposta or []
     return [parte for mensagem in mensagens for parte in _partir(mensagem)]
+
+
+def _ler_botao(dados: str | None) -> tuple[int, int, Reacao] | None:
+    """`reacao:<moodboard>:<número>:<reação>` -> (moodboard, número, reação), ou None."""
+    partes = (dados or "").split(":")
+    if len(partes) != 4 or partes[0] != REAGIR or partes[3] not in REACOES:
+        return None
+    try:
+        return int(partes[1]), int(partes[2]), REACOES[partes[3]]
+    except ValueError:
+        return None
 
 
 def _partir(texto: str) -> list[str]:

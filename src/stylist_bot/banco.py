@@ -684,30 +684,98 @@ class Banco:
         ).fetchone()
         return None if linha is None else self.moodboard(chat_id, int(linha[0]))
 
-    def ultimo_moodboard(self, chat_id: int) -> MoodboardEnviado | None:
-        linha = self._conexao.execute(
-            "SELECT max(id) FROM moodboards WHERE chat_id = ?", (chat_id,)
+    def _id_do_ultimo_moodboard(self, chat_id: int) -> int | None:
+        """Só conta Moodboard que chegou a ela: um envio que falhou não tem mensagens."""
+        (id_,) = self._conexao.execute(
+            "SELECT max(moodboard_id) FROM mensagens_do_moodboard WHERE chat_id = ?", (chat_id,)
         ).fetchone()
-        return None if linha[0] is None else self.moodboard(chat_id, int(linha[0]))
+        return None if id_ is None else int(id_)
 
-    def marcar_reacao(
-        self, moodboard_id: int, numero: int, reacao: Reacao, referencia_id: int | None
+    def ultimo_moodboard(self, chat_id: int) -> MoodboardEnviado | None:
+        id_ = self._id_do_ultimo_moodboard(chat_id)
+        return None if id_ is None else self.moodboard(chat_id, id_)
+
+    def tem_moodboard_enviado(self, chat_id: int) -> bool:
+        """Sem carregar as miniaturas."""
+        return self._id_do_ultimo_moodboard(chat_id) is not None
+
+    def gravar_reacao(
+        self,
+        chat_id: int,
+        moodboard_id: int,
+        numero: int,
+        reacao: Reacao,
+        motivo: str,
+        descricao: str,
     ) -> None:
+        """Grava uma Reação numa transação só: o Sinal forte, a Reação na Sugestão e a
+        Referência.
+
+        No amei, a Sugestão (e o Sinal) apontam para a Referência da Categoria que já tem a
+        imagem dela, ou para uma nova com `descricao`. No não curti, saem todas as Referências
+        da Categoria com a imagem da Sugestão (venham de outro Moodboard ou de uma foto dela) e
+        a que estava ligada a ela; quem apontava para elas fica sem a Referência."""
         with self._conexao:
+            linha = self._conexao.execute(
+                """SELECT m.categoria, s.media_type, s.miniatura, s.referencia_id
+                FROM sugestoes_do_moodboard s JOIN moodboards m ON m.id = s.moodboard_id
+                WHERE m.id = ? AND m.chat_id = ? AND s.numero = ?""",
+                (moodboard_id, chat_id, numero),
+            ).fetchone()
+            if linha is None:
+                raise ValueError(f"Sugestão {numero} do Moodboard {moodboard_id} não existe")
+            categoria, media_type, miniatura, ligada = linha
+            # Sem garantir_categoria, que fecharia a transação no meio.
+            self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
+            self._conexao.execute(
+                "INSERT OR IGNORE INTO categorias (chat_id, nome) VALUES (?, ?)",
+                (chat_id, categoria),
+            )
+            (categoria_id,) = self._conexao.execute(
+                "SELECT id FROM categorias WHERE chat_id = ? AND nome = ?", (chat_id, categoria)
+            ).fetchone()
+            mesma_imagem = (
+                []
+                if miniatura is None
+                else [
+                    int(id_)
+                    for (id_,) in self._conexao.execute(
+                        """SELECT id FROM referencias
+                        WHERE chat_id = ? AND categoria_id = ? AND imagem = ? ORDER BY id""",
+                        (chat_id, categoria_id, miniatura),
+                    )
+                ]
+            )
+            referencia_id: int | None = None
+            if reacao == "amei":
+                referencia_id = ligada if ligada is not None else next(iter(mesma_imagem), None)
+                if referencia_id is None:
+                    cursor = self._conexao.execute(
+                        """INSERT INTO referencias
+                        (chat_id, categoria_id, descricao, media_type, imagem)
+                        VALUES (?, ?, ?, ?, ?)""",
+                        (chat_id, categoria_id, descricao, media_type, miniatura),
+                    )
+                    referencia_id = int(cursor.lastrowid or 0)
+            else:
+                for apagada in {*mesma_imagem, *([ligada] if ligada is not None else [])}:
+                    self._conexao.execute(
+                        "UPDATE sinais SET referencia_id = NULL WHERE referencia_id = ?",
+                        (apagada,),
+                    )
+                    self._conexao.execute(
+                        """UPDATE sugestoes_do_moodboard SET referencia_id = NULL
+                        WHERE referencia_id = ?""",
+                        (apagada,),
+                    )
+                    self._conexao.execute("DELETE FROM referencias WHERE id = ?", (apagada,))
+            self._conexao.execute(
+                """INSERT INTO sinais (chat_id, categoria_id, forca, motivo, referencia_id)
+                VALUES (?, ?, 'forte', ?, ?)""",
+                (chat_id, categoria_id, motivo, referencia_id),
+            )
             self._conexao.execute(
                 """UPDATE sugestoes_do_moodboard SET reacao = ?, referencia_id = ?
                 WHERE moodboard_id = ? AND numero = ?""",
                 (reacao, referencia_id, moodboard_id, numero),
             )
-
-    def apagar_referencia(self, referencia_id: int) -> None:
-        """Os Sinais que apontavam para ela ficam no Histórico, sem a Referência."""
-        with self._conexao:
-            self._conexao.execute(
-                "UPDATE sinais SET referencia_id = NULL WHERE referencia_id = ?", (referencia_id,)
-            )
-            self._conexao.execute(
-                "UPDATE sugestoes_do_moodboard SET referencia_id = NULL WHERE referencia_id = ?",
-                (referencia_id,),
-            )
-            self._conexao.execute("DELETE FROM referencias WHERE id = ?", (referencia_id,))

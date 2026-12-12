@@ -3,7 +3,7 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Protocol, TypedDict
 
@@ -218,9 +218,18 @@ class Stylist:
         return await self._conversar(chat_id, texto, canal=canal, respondendo_a=respondendo_a)
 
     async def reagir(
-        self, chat_id: int, moodboard_id: int, numero: int, reacao: Reacao
+        self,
+        chat_id: int,
+        moodboard_id: int,
+        numero: int,
+        reacao: Reacao,
+        confirmar: Callable[[reacoes.Toque], Awaitable[None]] | None = None,
     ) -> reacoes.Toque | None:
-        """Toque num botão de Reação do Moodboard: vira Sinal forte direto, sem a conversa."""
+        """Toque num botão de Reação do Moodboard: vira Sinal forte direto, sem a conversa.
+
+        `confirmar` é chamado assim que o Sinal está gravado, antes da reescrita do Resumo
+        (uma volta do Claude), para o toque não ficar esperando por ela. Devolve None se o
+        Moodboard não é desta Usuária."""
         if not self.liberado(chat_id):
             return None
         # Pega a trava do chat: a reescrita do Resumo não pode cruzar com a de uma conversa ou
@@ -230,11 +239,11 @@ class Stylist:
             if moodboard is None:
                 return None
             try:
-                registrada = await reacoes.reagir(
-                    self.banco, self.modelo, chat_id, moodboard, numero, reacao
-                )
+                registrada = reacoes.gravar(self.banco, chat_id, moodboard, numero, reacao)
             except reacoes.SugestaoInexistente:
-                return None
+                return reacoes.Toque(
+                    reacoes.PECA_FORA_DO_MOODBOARD, [s.reacao for s in moodboard.sugestoes]
+                )
             if registrada.nova:
                 # Entra na conversa, para o modelo saber do toque nas mensagens seguintes.
                 palavra = "amei" if reacao == "amei" else "não curti"
@@ -245,12 +254,19 @@ class Stylist:
                     f"{moodboard.categoria}]",
                 )
             atualizado = self.banco.moodboard(chat_id, moodboard_id)
-        assert atualizado is not None
-        anotado = "Anotado" if registrada.nova else "Já estava anotado"
-        return reacoes.Toque(
-            f"{anotado}: {reacoes.COMO_SE_DIZ[reacao]} a {registrada.numero}",
-            [s.reacao for s in atualizado.sugestoes],
-        )
+            assert atualizado is not None
+            anotado = "Anotado" if registrada.nova else "Já estava anotado"
+            toque = reacoes.Toque(
+                f"{anotado}: {reacoes.COMO_SE_DIZ[reacao]} a {numero}",
+                [s.reacao for s in atualizado.sugestoes],
+            )
+            if confirmar is not None:
+                await confirmar(toque)
+            if registrada.nova:
+                await perfil.reescrever_resumo(
+                    self.banco, self.modelo, chat_id, moodboard.categoria
+                )
+        return toque
 
     def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
         """Guarda uma foto que veio para a conversa (não para a Faxina). `envio` junta as fotos
@@ -279,11 +295,9 @@ class Stylist:
         """Uma Caixa por mensagem: cada executor captura o contexto desta mensagem."""
         caixa = Caixa()
         perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens)
-        # A Busca precisa do canal para avisar que está garimpando e mandar o Moodboard.
-        busca = self.vitrine is not None and self.baixador is not None and canal is not None
-        # A Reação em texto só faz sentido com um Moodboard já enviado ou que a Busca desta
-        # mensagem pode enviar.
-        if respondido is not None or busca or self.banco.ultimo_moodboard(chat_id) is not None:
+        # A Reação em texto só faz sentido com um Moodboard que ela já viu: o que respondeu ou
+        # um já enviado. Um Moodboard da Busca desta mesma mensagem ela ainda não viu.
+        if respondido is not None or self.banco.tem_moodboard_enviado(chat_id):
             reacoes.registrar_ferramenta(
                 caixa,
                 self.banco,
@@ -291,6 +305,7 @@ class Stylist:
                 chat_id,
                 lambda: respondido or self.banco.ultimo_moodboard(chat_id),
             )
+        # A Busca precisa do canal para avisar que está garimpando e mandar o Moodboard.
         if self.vitrine is not None and self.baixador is not None and canal is not None:
             sugestoes.registrar_ferramenta(
                 caixa,

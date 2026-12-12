@@ -16,7 +16,7 @@ from conftest import (
     novo_stylist,
 )
 
-from stylist_bot import sugestoes
+from stylist_bot import reacoes, sugestoes
 from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Stylist
 from stylist_bot.sugestoes import Produto
@@ -172,7 +172,8 @@ async def test_toque_num_moodboard_de_outra_usuaria_nao_grava_nada(
     moodboard_id = canal.ids_dos_moodboards[0]
 
     assert await stylist.reagir(OUTRO_CHAT_LIBERADO, moodboard_id, 2, "amei") is None
-    assert await stylist.reagir(CHAT_LIBERADO, moodboard_id, 9, "amei") is None
+    fora = await stylist.reagir(CHAT_LIBERADO, moodboard_id, 9, "amei")
+    assert fora is not None and fora.aviso == reacoes.PECA_FORA_DO_MOODBOARD
     assert stylist.banco.buscar_sinais(OUTRO_CHAT_LIBERADO) == []
     assert stylist.banco.buscar_sinais(CHAT_LIBERADO) == []
 
@@ -220,12 +221,19 @@ async def test_odiei_a_cor_da_3_registra_o_sinal_com_o_motivo_no_ultimo_moodboar
     assert "amei o decote" in reescrita.mensagens[0]["content"]
 
 
-async def test_sem_moodboard_a_ferramenta_de_reacao_nao_e_oferecida(
+async def test_ferramenta_de_reacao_so_e_oferecida_depois_de_um_moodboard_enviado(
     caminho_banco: Path, modelo: ModeloFalso
 ) -> None:
-    stylist = novo_stylist(caminho_banco, modelo)
-    await stylist.responder(CHAT_LIBERADO, "oi")
-    assert "reagir_a_sugestoes" not in [f.nome for f in modelo.chamadas[0].ferramentas]
+    # Como em produção: com vitrine e canal, a Busca é oferecida desde o primeiro "oi".
+    stylist = novo_stylist(caminho_banco, modelo, vitrine=VitrineDaFixture())
+    await stylist.responder(CHAT_LIBERADO, "oi", CanalFalso())
+    ferramentas = [f.nome for f in modelo.chamadas[0].ferramentas]
+    assert "buscar_sugestoes" in ferramentas and "reagir_a_sugestoes" not in ferramentas
+
+    modelo.turnos.append(chamar("buscar_sugestoes", **PEDIDO))
+    await stylist.responder(CHAT_LIBERADO, "quero um vestido", CanalFalso())
+    await stylist.responder(CHAT_LIBERADO, "amei a 2", CanalFalso())
+    assert "reagir_a_sugestoes" in [f.nome for f in modelo.chamadas[-1].ferramentas]
 
 
 async def test_responder_a_um_moodboard_antigo_aplica_a_reacao_a_ele(
@@ -301,3 +309,119 @@ async def test_numero_que_nao_existe_no_moodboard_nao_grava_e_o_modelo_fica_sabe
 
     assert stylist.banco.buscar_sinais(CHAT_LIBERADO) == []
     assert "Sugestão 7: não existe nesse Moodboard; nada gravado." in resultado(modelo)
+
+
+def sem_referencia_pendurada(caminho_banco: Path) -> bool:
+    with sqlite3.connect(caminho_banco) as conexao:
+        return conexao.execute("PRAGMA foreign_key_check").fetchall() == []
+
+
+async def test_nao_curti_depois_de_um_amei_repetido_em_outro_moodboard_apaga_a_referencia(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    pecas = candidatos_do_piloto()[:4]
+    stylist, canal = await busca_feita(caminho_banco, modelo, pecas)
+    modelo.turnos.append(chamar("buscar_sugestoes", **PEDIDO))
+    modelo.escolhas.append([p.goods_id for p in pecas])
+    await stylist.responder(CHAT_LIBERADO, "mais uma vez", canal)
+    primeiro, segundo = canal.ids_dos_moodboards
+
+    await stylist.reagir(CHAT_LIBERADO, primeiro, 1, "amei")
+    await stylist.reagir(CHAT_LIBERADO, segundo, 1, "amei")
+    await stylist.reagir(CHAT_LIBERADO, segundo, 1, "nao_curti")
+
+    visao = stylist.banco.categoria(CHAT_LIBERADO, CATEGORIA)
+    assert visao is not None and visao.referencias == []
+    assert sem_referencia_pendurada(caminho_banco)
+
+
+async def test_nao_curti_apaga_a_referencia_da_foto_dela_com_a_mesma_imagem(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    pecas = candidatos_do_piloto()[:4]
+    stylist, canal = await busca_feita(caminho_banco, modelo, pecas)
+    stylist.banco.guardar_referencia(CHAT_LIBERADO, CATEGORIA, "print dela", miniatura(pecas[0]))
+    moodboard_id = canal.ids_dos_moodboards[0]
+
+    await stylist.reagir(CHAT_LIBERADO, moodboard_id, 1, "amei")
+    visao = stylist.banco.categoria(CHAT_LIBERADO, CATEGORIA)
+    assert visao is not None and len(visao.referencias) == 1
+    # A Reação mais recente e explícita vence a Referência antiga com a mesma imagem.
+    await stylist.reagir(CHAT_LIBERADO, moodboard_id, 1, "nao_curti")
+
+    visao = stylist.banco.categoria(CHAT_LIBERADO, CATEGORIA)
+    assert visao is not None and visao.referencias == []
+    assert sem_referencia_pendurada(caminho_banco)
+
+
+async def test_moodboard_que_nao_chegou_a_ela_nao_conta_como_o_ultimo(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    antigas = candidatos_do_piloto()[:4]
+    stylist, _ = await busca_feita(caminho_banco, modelo, antigas)
+
+    class CanalQueFalha(CanalFalso):
+        async def enviar_moodboard(
+            self, moodboard: Imagem, texto: str, moodboard_id: int, pecas: int
+        ) -> list[int]:
+            raise RuntimeError("Telegram fora")
+
+    modelo.turnos.append(chamar("buscar_sugestoes", **PEDIDO))
+    modelo.escolhas.append([p.goods_id for p in candidatos_do_piloto()[4:8]])
+    await stylist.responder(CHAT_LIBERADO, "mostra outras", CanalQueFalha())
+    modelo.turnos = [chamar("reagir_a_sugestoes", reacoes=[{"numero": 2, "reacao": "amei"}])]
+
+    await stylist.responder(CHAT_LIBERADO, "amei a 2")
+
+    [sinal] = stylist.banco.buscar_sinais(CHAT_LIBERADO)
+    assert antigas[1].titulo in sinal.motivo
+
+
+async def test_item_ruim_na_chamada_nao_impede_os_bons_e_e_contado_um_a_um(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    pecas = candidatos_do_piloto()[:4]
+    stylist, _ = await busca_feita(caminho_banco, modelo, pecas)
+    modelo.turnos = [
+        chamar(
+            "reagir_a_sugestoes",
+            reacoes=[
+                {"numero": 2, "reacao": "amei"},
+                {"reacao": "nao_curti", "motivo": "a cor"},
+                {"numero": "dois", "reacao": "amei"},
+                {"numero": 3, "reacao": "Amei"},
+            ],
+        )
+    ]
+    modelo.resumos = ["ama a 2"]
+
+    await stylist.responder(CHAT_LIBERADO, "amei a 2, odiei a cor daquela outra")
+
+    [sinal] = stylist.banco.buscar_sinais(CHAT_LIBERADO)
+    assert sinal.motivo.startswith("Amou a Sugestão 2")
+    visao = stylist.banco.categoria(CHAT_LIBERADO, CATEGORIA)
+    assert visao is not None and visao.resumo == "ama a 2"
+    texto = resultado(modelo)
+    assert not modelo.chamadas[-1].passos[-1].resultados[0].resultado.erro
+    assert "Item 2: faltou o número da Sugestão; nada gravado." in texto
+    assert 'Item 3: número inválido ("dois"); nada gravado.' in texto
+    assert 'Item 4: reação inválida ("Amei"); nada gravado.' in texto
+    assert "Resumo da Categoria agora: ama a 2" in texto
+
+
+async def test_toque_espera_a_trava_do_chat(caminho_banco: Path, modelo: ModeloFalso) -> None:
+    stylist, canal = await busca_feita(caminho_banco, modelo, candidatos_do_piloto()[:4])
+    trava = stylist._travas[CHAT_LIBERADO]
+    # Faz o papel de uma conversa ou Faxina em andamento neste chat.
+    await trava.acquire()
+
+    tarefa = asyncio.create_task(
+        stylist.reagir(CHAT_LIBERADO, canal.ids_dos_moodboards[0], 2, "amei")
+    )
+    await asyncio.sleep(0.05)
+    assert not tarefa.done()
+    assert stylist.banco.buscar_sinais(CHAT_LIBERADO) == []
+
+    trava.release()
+    assert await asyncio.wait_for(tarefa, 5) is not None
+    assert len(stylist.banco.buscar_sinais(CHAT_LIBERADO)) == 1
