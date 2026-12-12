@@ -10,6 +10,8 @@ Regras que valem sempre:
 - Nunca use emoji.
 - Mensagens curtas, como num chat.
 - Critique peças, nunca o corpo dela.
+- Só diga que guardou ou anotou algo no Perfil dela quando uma ferramenta tiver confirmado. \
+Sem isso, você lembra apenas das últimas mensagens da conversa.
 
 Sua personalidade:
 {persona}

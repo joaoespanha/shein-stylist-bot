@@ -5,7 +5,15 @@ from collections.abc import Awaitable, Callable
 
 from telegram import Update
 from telegram.constants import ChatAction
-from telegram.ext import Application, CommandHandler, ContextTypes, MessageHandler, filters
+from telegram.ext import (
+    Application,
+    ApplicationHandlerStop,
+    CommandHandler,
+    ContextTypes,
+    MessageHandler,
+    TypeHandler,
+    filters,
+)
 
 from stylist_bot.stylist import ModeloIndisponivel, Stylist
 
@@ -24,10 +32,6 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         chat = update.effective_chat
         if chat is None:
             return
-        if not stylist.liberado(chat.id):
-            # É assim que se descobre o chat ID para colocar em ALLOWED_CHAT_IDS.
-            log.info("Chat não liberado ignorado: id=%s nome=%s", chat.id, chat.full_name)
-            return
         await contexto.bot.send_chat_action(chat.id, ChatAction.TYPING)
         try:
             resposta = await pedir(chat.id)
@@ -36,6 +40,14 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             resposta = RESPOSTA_ERRO
         for parte in _partir(resposta or ""):
             await contexto.bot.send_message(chat.id, parte)
+
+    async def barrar_nao_liberados(update: Update, contexto: Contexto) -> None:
+        """Roda antes de tudo, para qualquer tipo de update (comando, foto, figurinha)."""
+        chat = update.effective_chat
+        if chat is not None and not stylist.liberado(chat.id):
+            # É assim que se descobre o chat ID para colocar em ALLOWED_CHAT_IDS.
+            log.info("Chat não liberado ignorado: id=%s nome=%s", chat.id, chat.full_name)
+            raise ApplicationHandlerStop
 
     async def ao_start(update: Update, contexto: Contexto) -> None:
         await atender(update, contexto, stylist.start)
@@ -48,6 +60,7 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         await atender(update, contexto, lambda chat_id: stylist.responder(chat_id, texto))
 
     app = Application.builder().token(token).build()
+    app.add_handler(TypeHandler(Update, barrar_nao_liberados), group=-1)
     app.add_handler(CommandHandler("start", ao_start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ao_texto))
     return app
