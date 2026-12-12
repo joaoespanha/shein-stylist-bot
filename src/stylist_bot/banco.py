@@ -7,8 +7,13 @@ from pathlib import Path
 from typing import Literal
 
 from stylist_bot.carrinho import Print
+from stylist_bot.imagem import Imagem
 
 Papel = Literal["user", "assistant"]
+Forca = Literal["fraco", "forte"]
+
+LIMITE_DE_SINAIS = 50
+"""O máximo de Sinais que uma busca devolve."""
 
 ESQUEMA = """
 CREATE TABLE IF NOT EXISTS usuarias (
@@ -41,6 +46,36 @@ CREATE TABLE IF NOT EXISTS prints_pendentes (
 );
 """
 
+ESQUEMA_DO_GOSTO = """
+CREATE TABLE IF NOT EXISTS referencias (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    categoria_id INTEGER NOT NULL REFERENCES categorias (id),
+    descricao TEXT NOT NULL,
+    media_type TEXT,
+    imagem BLOB,
+    criada_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE TABLE IF NOT EXISTS sinais (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    categoria_id INTEGER REFERENCES categorias (id),
+    forca TEXT NOT NULL CHECK (forca IN ('fraco', 'forte')),
+    motivo TEXT NOT NULL,
+    referencia_id INTEGER REFERENCES referencias (id),
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS sinais_por_chat ON sinais (chat_id, id);
+CREATE TABLE IF NOT EXISTS imagens_da_conversa (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    envio TEXT NOT NULL,
+    media_type TEXT NOT NULL,
+    dados BLOB NOT NULL,
+    criada_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
 
 @dataclass(frozen=True)
 class PerfilNoPrompt:
@@ -50,11 +85,41 @@ class PerfilNoPrompt:
     categorias: list[str]
 
 
+@dataclass(frozen=True)
+class Referencia:
+    descricao: str
+    imagem: Imagem | None
+
+
+@dataclass(frozen=True)
+class VisaoDaCategoria:
+    """O que uma ferramenta lê de uma Categoria: o Resumo e as Referências mais recentes."""
+
+    nome: str
+    resumo: str
+    referencias: list[Referencia]
+
+
+@dataclass(frozen=True)
+class EnvioDeFotos:
+    imagens: list[Imagem]
+    criado_em: str
+
+
+@dataclass(frozen=True)
+class Sinal:
+    forca: Forca
+    motivo: str
+    categoria: str | None
+    criado_em: str
+
+
 class Banco:
     def __init__(self, caminho: Path) -> None:
         caminho.parent.mkdir(parents=True, exist_ok=True)
         self._conexao = sqlite3.connect(caminho)
         self._conexao.executescript(ESQUEMA)
+        self._conexao.executescript(ESQUEMA_DO_GOSTO)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -113,9 +178,177 @@ class Banco:
     def definir_no_perfil_global(self, chat_id: int, chave: str, valor: str) -> None:
         with self._conexao:
             self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
+            (bruto,) = self._conexao.execute(
+                "SELECT perfil_global FROM usuarias WHERE chat_id = ?", (chat_id,)
+            ).fetchone()
+            # Em Python, não num caminho JSON: a chave pode ter aspas, espaço e acento.
+            perfil_global = json.loads(bruto)
+            perfil_global[chave] = valor
             self._conexao.execute(
-                # A chave vai entre aspas no caminho JSON, para aceitar espaço e acento.
-                """UPDATE usuarias SET perfil_global = json_set(perfil_global, '$."' || ? || '"', ?)
-                WHERE chat_id = ?""",
-                (chave, valor, chat_id),
+                "UPDATE usuarias SET perfil_global = ? WHERE chat_id = ?",
+                (json.dumps(perfil_global, ensure_ascii=False), chat_id),
             )
+
+    def perfil_global(self, chat_id: int) -> dict[str, str]:
+        return self.perfil_no_prompt(chat_id).perfil_global
+
+    def _id_da_categoria(self, chat_id: int, nome: str) -> int | None:
+        linha = self._conexao.execute(
+            "SELECT id FROM categorias WHERE chat_id = ? AND nome = ?", (chat_id, nome)
+        ).fetchone()
+        return None if linha is None else int(linha[0])
+
+    def garantir_categoria(self, chat_id: int, nome: str) -> int:
+        """Devolve o id da Categoria com esse nome exato, criando-a se ainda não existe."""
+        with self._conexao:
+            self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
+            self._conexao.execute(
+                "INSERT OR IGNORE INTO categorias (chat_id, nome) VALUES (?, ?)", (chat_id, nome)
+            )
+        id_ = self._id_da_categoria(chat_id, nome)
+        assert id_ is not None
+        return id_
+
+    def nomes_das_categorias(self, chat_id: int) -> list[str]:
+        return [
+            nome
+            for (nome,) in self._conexao.execute(
+                "SELECT nome FROM categorias WHERE chat_id = ? ORDER BY id", (chat_id,)
+            )
+        ]
+
+    def guardar_referencia(
+        self, chat_id: int, categoria: str, descricao: str, imagem: Imagem | None
+    ) -> int:
+        categoria_id = self.garantir_categoria(chat_id, categoria)
+        with self._conexao:
+            cursor = self._conexao.execute(
+                """INSERT INTO referencias (chat_id, categoria_id, descricao, media_type, imagem)
+                VALUES (?, ?, ?, ?, ?)""",
+                (
+                    chat_id,
+                    categoria_id,
+                    descricao,
+                    imagem.media_type if imagem else None,
+                    imagem.dados if imagem else None,
+                ),
+            )
+        return int(cursor.lastrowid or 0)
+
+    def registrar_sinal(
+        self,
+        chat_id: int,
+        categoria: str | None,
+        forca: Forca,
+        motivo: str,
+        referencia_id: int | None = None,
+    ) -> int:
+        categoria_id = None if categoria is None else self.garantir_categoria(chat_id, categoria)
+        with self._conexao:
+            cursor = self._conexao.execute(
+                """INSERT INTO sinais (chat_id, categoria_id, forca, motivo, referencia_id)
+                VALUES (?, ?, ?, ?, ?)""",
+                (chat_id, categoria_id, forca, motivo, referencia_id),
+            )
+        return int(cursor.lastrowid or 0)
+
+    def buscar_sinais(
+        self, chat_id: int, texto: str | None = None, categoria: str | None = None, limite: int = 20
+    ) -> list[Sinal]:
+        """Os Sinais mais recentes primeiro, filtrando pelo texto do motivo e pela Categoria."""
+        consulta = """SELECT s.forca, s.motivo, c.nome, s.criado_em FROM sinais s
+            LEFT JOIN categorias c ON c.id = s.categoria_id WHERE s.chat_id = ?"""
+        parametros: list[object] = [chat_id]
+        if texto:
+            consulta += " AND s.motivo LIKE ?"
+            parametros.append(f"%{texto}%")
+        if categoria is not None:
+            consulta += " AND c.nome = ?"
+            parametros.append(categoria)
+        consulta += " ORDER BY s.id DESC LIMIT ?"
+        # LIMIT negativo no SQLite é "sem limite": a faixa fica sempre entre 1 e 50.
+        parametros.append(max(1, min(LIMITE_DE_SINAIS, limite)))
+        return [
+            Sinal(forca=forca, motivo=motivo, categoria=nome, criado_em=criado_em)
+            for forca, motivo, nome, criado_em in self._conexao.execute(consulta, parametros)
+        ]
+
+    def definir_resumo(self, chat_id: int, categoria: str, resumo: str) -> None:
+        self.garantir_categoria(chat_id, categoria)
+        with self._conexao:
+            self._conexao.execute(
+                "UPDATE categorias SET resumo = ? WHERE chat_id = ? AND nome = ?",
+                (resumo, chat_id, categoria),
+            )
+
+    def categoria(self, chat_id: int, nome: str, imagens: int = 3) -> VisaoDaCategoria | None:
+        """Resumo e Referências (as mais recentes primeiro); só as `imagens` primeiras com imagem
+        trazem os bytes, para não encher a chamada do modelo."""
+        linha = self._conexao.execute(
+            "SELECT id, resumo FROM categorias WHERE chat_id = ? AND nome = ?", (chat_id, nome)
+        ).fetchone()
+        if linha is None:
+            return None
+        categoria_id, resumo = linha
+        referencias: list[Referencia] = []
+        com_imagem = 0
+        for descricao, media_type, dados in self._conexao.execute(
+            """SELECT descricao, media_type, imagem FROM referencias
+            WHERE categoria_id = ? ORDER BY id DESC""",
+            (categoria_id,),
+        ):
+            imagem = None
+            if dados is not None and com_imagem < imagens:
+                imagem = Imagem(media_type=media_type, dados=bytes(dados))
+                com_imagem += 1
+            referencias.append(Referencia(descricao=descricao, imagem=imagem))
+        return VisaoDaCategoria(nome=nome, resumo=resumo, referencias=referencias)
+
+    def tem_referencia_com_imagem(self, chat_id: int, categoria: str, imagem: Imagem) -> bool:
+        (quantas,) = self._conexao.execute(
+            """SELECT count(*) FROM referencias r JOIN categorias c ON c.id = r.categoria_id
+            WHERE r.chat_id = ? AND c.nome = ? AND r.imagem = ?""",
+            (chat_id, categoria, imagem.dados),
+        ).fetchone()
+        return bool(quantas)
+
+    def guardar_imagem_da_conversa(self, chat_id: int, envio: str, imagem: Imagem) -> None:
+        """Guarda uma foto que veio para a conversa; `envio` junta as fotos de um mesmo álbum."""
+        with self._conexao:
+            self._conexao.execute(
+                """INSERT INTO imagens_da_conversa (chat_id, envio, media_type, dados)
+                VALUES (?, ?, ?, ?)""",
+                (chat_id, envio, imagem.media_type, imagem.dados),
+            )
+
+    def envio_recente(self, chat_id: int, minutos: int) -> EnvioDeFotos | None:
+        """As fotos do envio mais recente (uma foto ou um álbum inteiro), se chegou há no máximo
+        `minutos` e nenhum print do carrinho chegou depois dele."""
+        linha = self._conexao.execute(
+            """SELECT envio, criada_em FROM imagens_da_conversa WHERE chat_id = ?
+            ORDER BY id DESC LIMIT 1""",
+            (chat_id,),
+        ).fetchone()
+        if linha is None:
+            return None
+        envio, criada_em = linha
+        (recente,) = self._conexao.execute(
+            "SELECT ? >= datetime('now', ?)", (criada_em, f"-{minutos} minutes")
+        ).fetchone()
+        (prints_depois,) = self._conexao.execute(
+            "SELECT count(*) FROM prints_pendentes WHERE chat_id = ? AND criado_em >= ?",
+            (chat_id, criada_em),
+        ).fetchone()
+        if not recente or prints_depois:
+            return None
+        return EnvioDeFotos(self.imagens_do_envio(chat_id, envio), criada_em)
+
+    def imagens_do_envio(self, chat_id: int, envio: str) -> list[Imagem]:
+        return [
+            Imagem(media_type=media_type, dados=bytes(dados))
+            for media_type, dados in self._conexao.execute(
+                """SELECT media_type, dados FROM imagens_da_conversa
+                WHERE chat_id = ? AND envio = ? ORDER BY id""",
+                (chat_id, envio),
+            )
+        ]
