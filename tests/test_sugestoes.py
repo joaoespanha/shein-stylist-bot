@@ -4,38 +4,20 @@ import json
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Any
 
 import pytest
+from conftest import FIXTURE_DO_PILOTO, BaixadorFalso, itens_do_piloto
 
 from stylist_bot import sugestoes
 from stylist_bot.banco import Banco
 from stylist_bot.imagem import Imagem
 from stylist_bot.sugestoes import Produto
 
-FIXTURE = Path(__file__).parent / "fixtures" / "scraper" / "busca-vestido-festa-midi-M-ate-150.json"
-
-
-def itens_do_piloto() -> list[dict[str, Any]]:
-    return list(json.loads(FIXTURE.read_text()))
+FIXTURE = FIXTURE_DO_PILOTO
 
 
 def produtos_do_piloto() -> list[Produto]:
     return [sugestoes.ler_item(item) for item in itens_do_piloto()]
-
-
-class VitrineDaFixture:
-    """Faz o papel do actor do Apify com os dados reais do piloto (#1)."""
-
-    def __init__(self, itens: list[dict[str, Any]] | None = None) -> None:
-        self.itens = itens if itens is not None else itens_do_piloto()
-        self.buscas: list[tuple[str, str | None, Decimal | None]] = []
-
-    async def buscar(
-        self, termo: str, tamanho: str | None, preco_maximo: Decimal | None
-    ) -> list[Produto]:
-        self.buscas.append((termo, tamanho, preco_maximo))
-        return [sugestoes.ler_item(item) for item in self.itens]
 
 
 class EscolhedorFalso:
@@ -48,15 +30,6 @@ class EscolhedorFalso:
     ) -> str:
         self.chamadas.append((system, pedido, list(imagens)))
         return json.dumps({"escolhas": self.escolhas or []})
-
-
-class BaixadorFalso:
-    def __init__(self) -> None:
-        self.urls: list[str] = []
-
-    async def baixar(self, url: str) -> Imagem:
-        self.urls.append(url)
-        return Imagem("image/jpeg", url.encode())
 
 
 # Leitura do item do scraper

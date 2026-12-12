@@ -18,12 +18,12 @@ from anthropic.types.beta import (
     BetaToolParam,
 )
 
-from stylist_bot.apify import hoje_no_brasil
 from stylist_bot.banco import Banco
 from stylist_bot.carrinho import Print
 from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
 from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Mensagem, ModeloIndisponivel
+from stylist_bot.sugestoes import hoje_no_brasil
 
 TipoDeImagem = Literal["image/jpeg", "image/png", "image/gif", "image/webp"]
 

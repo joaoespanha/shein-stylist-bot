@@ -1,13 +1,29 @@
 """Sugestões: leitura do scraper, dedup de cores, filtro de tamanho e preço e escolha do Claude."""
 
 import json
+import logging
 import re
-from collections.abc import Mapping
+from collections.abc import Callable, Mapping
 from dataclasses import dataclass
+from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
 from typing import Any, Protocol
+from zoneinfo import ZoneInfo
 
+from stylist_bot import moodboard
+from stylist_bot.banco import Banco
+from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
+
+log = logging.getLogger(__name__)
+
+FUSO = ZoneInfo("America/Sao_Paulo")
+"""O dia das Buscas e do log de custo é o dia no Brasil."""
+
+
+def hoje_no_brasil() -> date:
+    return datetime.now(FUSO).date()
+
 
 CANDIDATOS = 20
 """Quantos produtos a Busca traz do scraper."""
@@ -99,6 +115,111 @@ class Baixador(Protocol):
     async def baixar(self, url: str) -> Imagem: ...
 
 
+class Canal(Protocol):
+    """Por onde a ferramenta fala com a Usuária durante a mensagem (o Telegram)."""
+
+    async def avisar(self, texto: str) -> None: ...
+
+    async def enviar_moodboard(self, moodboard: Imagem, texto: str) -> None: ...
+
+
+FERRAMENTA = Ferramenta(
+    nome="buscar_sugestoes",
+    descricao=(
+        "Busca peças reais na Shein Brasil para um pedido da Usuária e manda para ela um "
+        "Moodboard com as 4 melhores, preço e link. Leva uns 30 segundos. Use quando ela pedir "
+        "peças ou sugestões. Tire do texto dela a Categoria, o tipo de peça e o orçamento."
+    ),
+    esquema={
+        "type": "object",
+        "properties": {
+            "categoria": {
+                "type": "string",
+                "description": "Categoria do Perfil (use o nome existente quando couber).",
+            },
+            "tipo_de_peca": {
+                "type": "string",
+                "description": "Tipo de peça no singular, ex.: vestido, calça.",
+            },
+            "pedido": {"type": "string", "description": "O que ela pediu, nas palavras dela."},
+            "termo_de_busca": {
+                "type": "string",
+                "description": "Termo curto para a busca da Shein, ex.: 'vestido midi floral'.",
+            },
+            "preco_maximo": {"type": "number", "description": "Orçamento em reais, se ela deu."},
+        },
+        "required": ["categoria", "tipo_de_peca", "pedido", "termo_de_busca"],
+    },
+)
+
+
+def registrar_ferramenta(
+    caixa: Caixa,
+    banco: Banco,
+    escolhedor: Escolhedor,
+    vitrine: Vitrine,
+    baixador: Baixador,
+    canal: Canal,
+    chat_id: int,
+    system: str,
+    hoje: Callable[[], date] = hoje_no_brasil,
+) -> None:
+    """Põe buscar_sugestoes na Caixa desta mensagem, presa a esta Usuária e a este canal."""
+
+    async def buscar_sugestoes(argumentos: dict[str, Any]) -> Resultado:
+        dia = hoje()
+        if banco.buscas_no_dia(chat_id, dia) >= BUSCAS_POR_DIA:
+            return Resultado(INSTRUCAO_LIMITE)
+        categoria = str(argumentos["categoria"]).strip()
+        tipo = str(argumentos["tipo_de_peca"]).strip().lower()
+        termo = str(argumentos["termo_de_busca"]).strip()
+        bruto = argumentos.get("preco_maximo")
+        preco_maximo = Decimal(str(bruto)) if bruto not in (None, "") else None
+        # Sem Tamanho habitual para o tipo de peça: busca sem filtro e pede para conferir.
+        tamanho = banco.perfil_global(chat_id).get(f"tamanho habitual: {tipo}")
+        await canal.avisar(AVISO_GARIMPANDO)
+        # Conta antes de chamar: o scraper cobra mesmo quando falha.
+        banco.registrar_busca(chat_id, dia, termo)
+        produtos = await vitrine.buscar(termo, tamanho, preco_maximo)
+        candidatos = filtrar(deduplicar_cores(produtos), tamanho, preco_maximo)[:CANDIDATOS]
+        if not candidatos:
+            return Resultado(
+                f'Nada achado para "{termo}" no tamanho e orçamento dela. Conte isso a ela e '
+                "sugira outro termo ou orçamento."
+            )
+        visao = banco.categoria(chat_id, categoria, imagens=3)
+        resumo = visao.resumo if visao else ""
+        referencias = [r.imagem for r in visao.referencias if r.imagem][:3] if visao else []
+        escolhidas = await escolher(
+            escolhedor,
+            baixador,
+            system,
+            str(argumentos["pedido"]),
+            resumo,
+            referencias,
+            candidatos,
+        )
+        imagens = [await _baixar(baixador, e.produto.imagem) for e in escolhidas]
+        texto = escrever(escolhidas, tamanho)
+        await canal.enviar_moodboard(
+            moodboard.montar([e.produto.preco for e in escolhidas], imagens), texto
+        )
+        return Resultado(
+            "Ela já recebeu o Moodboard e esta lista com preços e links:\n\n"
+            f"{texto}\n\nResponda só um comentário curto, sem repetir a lista nem os links."
+        )
+
+    caixa.registrar(FERRAMENTA, buscar_sugestoes)
+
+
+async def _baixar(baixador: Baixador, url: str) -> Imagem:
+    try:
+        return await baixador.baixar(url)
+    except Exception:
+        log.warning("Não baixou a imagem %s", url)
+        return Imagem("image/jpeg", b"")
+
+
 def ler_item(item: Mapping[str, Any]) -> Produto:
     goods_id = str(item["goodsId"])
     return Produto(
@@ -170,7 +291,7 @@ async def escolher(
         return [Escolha(p, "") for p in candidatos]
     miniaturas = [await baixador.baixar(p.imagem) for p in candidatos]
     lista = "\n".join(
-        f"{i}. goodsId {p.goods_id}: {p.titulo} (R$ {reais(p.preco)})"
+        f"{i}. goodsId {p.goods_id}: {p.titulo} (R$ {moodboard.reais(p.preco)})"
         for i, p in enumerate(candidatos, start=1)
     )
     texto = PEDIDO.format(
@@ -206,7 +327,7 @@ async def escolher(
 def escrever(escolhas: list[Escolha], tamanho: str | None) -> str:
     linhas = []
     for numero, e in enumerate(escolhas, start=1):
-        linha = f"{numero}. {e.produto.titulo}, R$ {reais(e.produto.preco)}"
+        linha = f"{numero}. {e.produto.titulo}, R$ {moodboard.reais(e.produto.preco)}"
         if e.motivo:
             linha += f"\n{e.motivo}"
         if e.produto.confirmar_tamanho(tamanho):
@@ -218,7 +339,3 @@ def escrever(escolhas: list[Escolha], tamanho: str | None) -> str:
         linha += f"\n{e.produto.url}"
         linhas.append(linha)
     return "\n\n".join(linhas)
-
-
-def reais(valor: Decimal) -> str:
-    return f"{valor:,.2f}".replace(",", "X").replace(".", ",").replace("X", ".")

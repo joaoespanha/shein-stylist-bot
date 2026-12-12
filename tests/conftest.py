@@ -8,15 +8,18 @@ from typing import Any
 
 import pytest
 
+from stylist_bot import sugestoes
 from stylist_bot.banco import Banco
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
 from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Mensagem, Stylist
+from stylist_bot.sugestoes import Produto
 
 CHAT_LIBERADO = 111
 OUTRO_CHAT_LIBERADO = 222
 CHAT_ESTRANHO = 999
+HOJE = date(2026, 12, 12)
 PERSONA = "Você é a Fulana, stylist de teste. Fala com gírias de teste."
 
 
@@ -64,6 +67,16 @@ class ModeloFalso:
     leituras: list[dict[str, Any]] = field(default_factory=list)
     """O que o modelo "lê" nos prints, uma leitura por Faxina."""
     chamadas_com_prints: list[ChamadaComPrints] = field(default_factory=list)
+    escolhas: list[list[str]] = field(default_factory=list)
+    """goodsIds que o modelo escolhe, uma lista por Busca (vazia = deixa completar)."""
+    chamadas_com_imagens: list[ChamadaComPrints] = field(default_factory=list)
+
+    async def responder_com_imagens(
+        self, system: str, pedido: str, imagens: list[Imagem], esquema: dict[str, object]
+    ) -> str:
+        self.chamadas_com_imagens.append(ChamadaComPrints(system, pedido, list(imagens)))
+        ids = self.escolhas.pop(0) if self.escolhas else []
+        return json.dumps({"escolhas": [{"goodsId": i, "motivo": f"motivo {i}"} for i in ids]})
 
     async def responder_em_json(
         self, system: str, pedido: str, prints: list[Print], esquema: dict[str, object]
@@ -128,8 +141,44 @@ def modelo() -> ModeloFalso:
     return ModeloFalso()
 
 
+FIXTURE_DO_PILOTO = (
+    Path(__file__).parent / "fixtures" / "scraper" / "busca-vestido-festa-midi-M-ate-150.json"
+)
+
+
+def itens_do_piloto() -> list[dict[str, Any]]:
+    return list(json.loads(FIXTURE_DO_PILOTO.read_text()))
+
+
+class VitrineDaFixture:
+    """Faz o papel do actor do Apify com os dados reais do piloto (#1)."""
+
+    def __init__(self, itens: list[dict[str, Any]] | None = None) -> None:
+        self.itens = itens if itens is not None else itens_do_piloto()
+        self.buscas: list[tuple[str, str | None, Decimal | None]] = []
+
+    async def buscar(
+        self, termo: str, tamanho: str | None, preco_maximo: Decimal | None
+    ) -> list[Produto]:
+        self.buscas.append((termo, tamanho, preco_maximo))
+        return [sugestoes.ler_item(item) for item in self.itens]
+
+
+class BaixadorFalso:
+    def __init__(self) -> None:
+        self.urls: list[str] = []
+
+    async def baixar(self, url: str) -> Imagem:
+        self.urls.append(url)
+        return Imagem("image/jpeg", url.encode())
+
+
 def novo_stylist(
-    caminho_banco: Path, modelo: ModeloFalso, cambio: CambioFalso | None = None
+    caminho_banco: Path,
+    modelo: ModeloFalso,
+    cambio: CambioFalso | None = None,
+    vitrine: VitrineDaFixture | None = None,
+    baixador: BaixadorFalso | None = None,
 ) -> Stylist:
     """Um Stylist novo sobre o mesmo arquivo de banco simula um reinício do bot."""
     return Stylist(
@@ -138,6 +187,9 @@ def novo_stylist(
         modelo=modelo,
         persona=PERSONA,
         cambio=cambio or CambioFalso(),
+        vitrine=vitrine,
+        baixador=baixador or BaixadorFalso(),
+        hoje=lambda: HOJE,
     )
 
 

@@ -54,3 +54,10 @@ async def test_escolha_com_imagens_manda_imagens_e_registra(tmp_path: Path) -> N
     conteudo = cliente.pedidos[0]["messages"][0]["content"]
     assert conteudo[0]["type"] == "image" and conteudo[-1] == {"type": "text", "text": "pedido"}
     assert banco.custo_do_dia(DIA).chamadas_ao_claude == 1
+
+
+async def test_conversa_com_ferramentas_registra_custo_como_conversa(tmp_path: Path) -> None:
+    modelo, _, banco = claude(tmp_path)
+    await modelo.conversar("s", [{"role": "user", "content": "oi"}], [], [], [], True)
+    linha = banco._conexao.execute("SELECT uso FROM custos").fetchall()
+    assert linha == [("conversa",)]

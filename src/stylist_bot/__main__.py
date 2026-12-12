@@ -4,6 +4,7 @@ import logging
 import os
 import sys
 
+from stylist_bot.apify import BaixadorHttp, VitrineApify
 from stylist_bot.banco import Banco
 from stylist_bot.claude import Claude
 from stylist_bot.config import carregar_config
@@ -33,7 +34,11 @@ def main() -> None:
         modelo=Claude(banco=banco),
         persona=config.caminho_persona.read_text(encoding="utf-8"),
         cambio=Ptax(reserva=config.cambio_reserva),
+        vitrine=VitrineApify(config.apify_token, banco) if config.apify_token else None,
+        baixador=BaixadorHttp(),
     )
+    if config.apify_token is None:
+        log.warning("APIFY_TOKEN vazio: o bot conversa, mas não faz Busca de Sugestões.")
     log.info("Bot no ar com %d chat(s) liberado(s).", len(config.chats_liberados))
     criar_app(config.telegram_token, stylist).run_polling()
 

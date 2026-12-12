@@ -1,25 +1,19 @@
 """Adaptador do scraper: o actor `lentic_clockss/shein-scraper` do Apify, região br (ADR 0001)."""
 
 from collections.abc import Callable
-from datetime import date, datetime
+from datetime import date
 from decimal import Decimal
-from zoneinfo import ZoneInfo
 
 import httpx
 
 from stylist_bot import sugestoes
 from stylist_bot.banco import Banco
 from stylist_bot.imagem import Imagem
-from stylist_bot.sugestoes import Produto
+from stylist_bot.sugestoes import Produto, hoje_no_brasil
 
 ACTOR_URL = "https://api.apify.com/v2/acts/lentic_clockss~shein-scraper/run-sync-get-dataset-items"
 CUSTO_POR_BUSCA = Decimal("0.03")
 """Dólares por Busca, estimado no piloto (#1): US$ 0,11 em 4 execuções."""
-FUSO = ZoneInfo("America/Sao_Paulo")
-
-
-def hoje_no_brasil() -> date:
-    return datetime.now(FUSO).date()
 
 
 class VitrineApify:

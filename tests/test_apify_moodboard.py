@@ -14,7 +14,6 @@ from stylist_bot.apify import ACTOR_URL, VitrineApify
 from stylist_bot.banco import Banco
 from stylist_bot.imagem import Imagem
 from stylist_bot.moodboard import montar
-from stylist_bot.sugestoes import Escolha
 
 
 async def test_busca_manda_filtros_da_shein_e_le_a_fixture(tmp_path: Path) -> None:
@@ -65,8 +64,8 @@ def _imagem(cor: str) -> Imagem:
 
 
 def test_moodboard_2x2_com_as_quatro_pecas() -> None:
-    escolhas = [Escolha(p, "") for p in produtos_do_piloto()[:4]]
-    png = montar(escolhas, [_imagem(c) for c in ("red", "green", "blue", "yellow")])
+    precos = [p.preco for p in produtos_do_piloto()[:4]]
+    png = montar(precos, [_imagem(c) for c in ("red", "green", "blue", "yellow")])
     figura = Image.open(io.BytesIO(png.dados))
     assert png.media_type == "image/png"
     largura, altura = figura.size
@@ -81,6 +80,6 @@ def test_moodboard_2x2_com_as_quatro_pecas() -> None:
 
 
 def test_moodboard_com_imagem_quebrada_nao_falha() -> None:
-    escolhas = [Escolha(p, "") for p in produtos_do_piloto()[:4]]
-    png = montar(escolhas, [Imagem("image/jpeg", b"lixo")] * 4)
+    precos = [p.preco for p in produtos_do_piloto()[:4]]
+    png = montar(precos, [Imagem("image/jpeg", b"lixo")] * 4)
     assert Image.open(io.BytesIO(png.dados)).size[0] > 0
