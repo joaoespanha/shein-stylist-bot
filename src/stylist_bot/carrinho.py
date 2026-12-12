@@ -5,18 +5,16 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 
+from stylist_bot.imagem import Imagem
+
 LIMITE_DE_ISENCAO_USD = Decimal("50")
 """Até aqui (itens de fora + frete) não há imposto federal, só ICMS (ver GLOSSARY)."""
 ALIQUOTA_ACIMA_DO_LIMITE = Decimal("0.60")
 DESCONTO_ACIMA_DO_LIMITE_USD = Decimal("20")
 
 
-@dataclass(frozen=True)
-class Print:
-    """Uma imagem que a Usuária mandou, como o Telegram entregou."""
-
-    media_type: str
-    dados: bytes
+Print = Imagem
+"""Um print do carrinho que a Usuária mandou, como o Telegram entregou."""
 
 
 @dataclass(frozen=True)

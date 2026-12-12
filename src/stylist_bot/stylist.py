@@ -2,14 +2,28 @@
 
 from typing import Protocol, TypedDict
 
-from stylist_bot import faxina
+from stylist_bot import faxina, perfil
 from stylist_bot.banco import Banco, Papel
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
+from stylist_bot.ferramentas import (
+    Caixa,
+    Ferramenta,
+    Passo,
+    Resultado,
+    ResultadoDeFerramenta,
+    Turno,
+)
+from stylist_bot.imagem import Imagem
 from stylist_bot.prompt import montar_system
 
 JANELA_DA_CONVERSA = 20
 """Quantas mensagens recentes da conversa vão para o modelo."""
+
+LIMITE_DE_FERRAMENTAS_POR_MENSAGEM = 5
+"""Quantas chamadas de ferramenta o modelo pode fazer por mensagem da Usuária."""
+
+LIMITE_ATINGIDO = "Limite de ferramentas desta mensagem atingido: responda a ela com o que já tem."
 
 
 INSTRUCAO_START = (
@@ -29,7 +43,23 @@ class ModeloIndisponivel(Exception):
 
 
 class Modelo(Protocol):
-    async def responder(self, system: str, mensagens: list[Mensagem]) -> str: ...
+    async def conversar(
+        self,
+        system: str,
+        mensagens: list[Mensagem],
+        imagens: list[Imagem],
+        ferramentas: list[Ferramenta],
+        passos: list[Passo],
+        pode_chamar: bool,
+    ) -> Turno:
+        """Uma volta da conversa. `imagens` vão junto da última mensagem da Usuária; `passos`
+        são as voltas já feitas nesta mensagem. Com `pode_chamar` falso, o modelo só responde
+        texto (as ferramentas seguem declaradas porque os passos as citam)."""
+        ...
+
+    async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
+        """Uma chamada simples, sem ferramentas (ex.: reescrever o Resumo da Categoria)."""
+        ...
 
     async def responder_em_json(
         self, system: str, pedido: str, prints: list[Print], esquema: dict[str, object]
@@ -107,17 +137,71 @@ class Stylist:
             janela.pop(0)
         return janela
 
-    async def responder(self, chat_id: int, texto: str) -> str | None:
+    async def responder(
+        self,
+        chat_id: int,
+        texto: str,
+        imagens: list[Imagem] | None = None,
+        envio: str | None = None,
+    ) -> str | None:
+        """Responde a Usuária. Fotos com legenda chegam em `imagens`; `envio` identifica o
+        álbum (ou a mensagem) para a Referência poder levar todas as fotos dele."""
         if not self.liberado(chat_id):
             return None
-        return await self._conversar(chat_id, texto)
+        imagens = imagens or []
+        for imagem in imagens:
+            self.banco.guardar_imagem_da_conversa(chat_id, envio or "", imagem)
+        if imagens:
+            texto = f"[Mandou {len(imagens)} foto(s)] {texto}"
+        return await self._conversar(chat_id, texto, imagens=imagens)
 
-    async def _conversar(self, chat_id: int, texto: str, instrucao: str | None = None) -> str:
+    def guardar_imagem(self, chat_id: int, envio: str, imagem: Imagem) -> None:
+        """Mais uma foto de um álbum que já foi para a conversa, sem nova resposta."""
+        if self.liberado(chat_id):
+            self.banco.guardar_imagem_da_conversa(chat_id, envio, imagem)
+
+    def _montar_caixa(self, chat_id: int, imagens: list[Imagem]) -> Caixa:
+        """Uma Caixa por mensagem: cada executor captura o contexto desta mensagem."""
+        caixa = Caixa()
+        perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens)
+        return caixa
+
+    async def _conversar(
+        self,
+        chat_id: int,
+        texto: str,
+        instrucao: str | None = None,
+        imagens: list[Imagem] | None = None,
+    ) -> str:
         self.banco.guardar_mensagem(chat_id, "user", texto)
         system = montar_system(self.persona, self.banco.perfil_no_prompt(chat_id))
         if instrucao is not None:
             system = f"{system}\n\n{instrucao}"
-        bruta = await self.modelo.responder(system, self._janela_da_conversa(chat_id))
-        resposta = remover_emoji(bruta)
+        imagens = imagens or []
+        caixa = self._montar_caixa(chat_id, imagens)
+        mensagens = self._janela_da_conversa(chat_id)
+        passos: list[Passo] = []
+        chamadas_feitas = 0
+        while True:
+            pode_chamar = chamadas_feitas < LIMITE_DE_FERRAMENTAS_POR_MENSAGEM
+            turno = await self.modelo.conversar(
+                system, mensagens, imagens, caixa.declaracoes(), list(passos), pode_chamar
+            )
+            if not turno.chamadas:
+                break
+            resultados: list[ResultadoDeFerramenta] = []
+            for chamada in turno.chamadas:
+                if chamadas_feitas >= LIMITE_DE_FERRAMENTAS_POR_MENSAGEM:
+                    resultados.append(
+                        ResultadoDeFerramenta(chamada.id, Resultado(LIMITE_ATINGIDO, erro=True))
+                    )
+                    continue
+                chamadas_feitas += 1
+                resultados.append(await caixa.executar(chamada))
+            passos.append(Passo(turno, resultados))
+            if not pode_chamar:
+                # O modelo insistiu em chamar sem poder: não há como seguir a volta.
+                break
+        resposta = remover_emoji(turno.texto)
         self.banco.guardar_mensagem(chat_id, "assistant", resposta)
         return resposta

@@ -6,9 +6,18 @@ from typing import Literal, cast
 
 import anthropic
 from anthropic import AsyncAnthropic
-from anthropic.types.beta import BetaContentBlockParam, BetaMessage, BetaMessageParam
+from anthropic.types.beta import (
+    BetaContentBlockParam,
+    BetaImageBlockParam,
+    BetaMessage,
+    BetaMessageParam,
+    BetaTextBlockParam,
+    BetaToolParam,
+)
 
 from stylist_bot.carrinho import Print
+from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
+from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Mensagem, ModeloIndisponivel
 
 TipoDeImagem = Literal["image/jpeg", "image/png", "image/gif", "image/webp"]
@@ -23,14 +32,55 @@ class Claude:
     def __init__(self, cliente: AsyncAnthropic | None = None) -> None:
         self._cliente = cliente or AsyncAnthropic()
 
-    async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
-        # Um dict literal por papel só para o mypy escolher o TypedDict certo do SDK.
-        conversa: list[BetaMessageParam] = [
-            {"role": "user", "content": m["content"]}
-            if m["role"] == "user"
-            else {"role": "assistant", "content": m["content"]}
-            for m in mensagens
+    async def conversar(
+        self,
+        system: str,
+        mensagens: list[Mensagem],
+        imagens: list[Imagem],
+        ferramentas: list[Ferramenta],
+        passos: list[Passo],
+        pode_chamar: bool,
+    ) -> Turno:
+        conversa = _conversa(mensagens)
+        if imagens and conversa and conversa[-1]["role"] == "user":
+            ultima = conversa[-1]["content"]
+            assert isinstance(ultima, str)
+            conteudo: list[BetaContentBlockParam] = [_bloco_de_imagem(i) for i in imagens]
+            conteudo.append({"type": "text", "text": ultima})
+            conversa[-1] = {"role": "user", "content": conteudo}
+        for passo in passos:
+            conversa.extend(_mensagens_do_passo(passo))
+        tools: list[BetaToolParam] = [
+            {"name": f.nome, "description": f.descricao, "input_schema": f.esquema}
+            for f in ferramentas
         ]
+        try:
+            resposta = await self._cliente.beta.messages.create(
+                model=MODELO,
+                max_tokens=16000,
+                system=system,
+                messages=conversa,
+                tools=tools,
+                # Sem poder chamar, as ferramentas seguem declaradas porque os passos as citam.
+                tool_choice={"type": "auto"} if pode_chamar else {"type": "none"},
+                output_config={"effort": "low"},
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.APIError as erro:
+            raise ModeloIndisponivel from erro
+        if resposta.stop_reason == "refusal":
+            log.warning("Recusa do modelo: %s", resposta.stop_details)
+            return Turno(RESPOSTA_RECUSADA)
+        chamadas = [
+            ChamadaDeFerramenta(id=b.id, nome=b.name, argumentos=dict(b.input))
+            for b in resposta.content
+            if b.type == "tool_use"
+        ]
+        return Turno(_texto(resposta), chamadas)
+
+    async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
+        conversa = _conversa(mensagens)
         try:
             resposta = await self._cliente.beta.messages.create(
                 model=MODELO,
@@ -54,17 +104,7 @@ class Claude:
     async def responder_em_json(
         self, system: str, pedido: str, prints: list[Print], esquema: dict[str, object]
     ) -> str:
-        conteudo: list[BetaContentBlockParam] = [
-            {
-                "type": "image",
-                "source": {
-                    "type": "base64",
-                    "media_type": cast(TipoDeImagem, p.media_type),
-                    "data": base64.standard_b64encode(p.dados).decode("ascii"),
-                },
-            }
-            for p in prints
-        ]
+        conteudo: list[BetaContentBlockParam] = [_bloco_de_imagem(p) for p in prints]
         conteudo.append({"type": "text", "text": pedido})
         try:
             resposta = await self._cliente.beta.messages.create(
@@ -93,3 +133,50 @@ class Claude:
 
 def _texto(resposta: BetaMessage) -> str:
     return "".join(bloco.text for bloco in resposta.content if bloco.type == "text")
+
+
+def _conversa(mensagens: list[Mensagem]) -> list[BetaMessageParam]:
+    # Um dict literal por papel só para o mypy escolher o TypedDict certo do SDK.
+    return [
+        {"role": "user", "content": m["content"]}
+        if m["role"] == "user"
+        else {"role": "assistant", "content": m["content"]}
+        for m in mensagens
+    ]
+
+
+def _bloco_de_imagem(imagem: Imagem) -> BetaImageBlockParam:
+    return {
+        "type": "image",
+        "source": {
+            "type": "base64",
+            "media_type": cast(TipoDeImagem, imagem.media_type),
+            "data": base64.standard_b64encode(imagem.dados).decode("ascii"),
+        },
+    }
+
+
+def _mensagens_do_passo(passo: Passo) -> list[BetaMessageParam]:
+    """Uma volta já feita: o pedido de ferramentas do modelo e os resultados de cada uma."""
+    pedido: list[BetaContentBlockParam] = []
+    if passo.turno.texto:
+        pedido.append({"type": "text", "text": passo.turno.texto})
+    pedido.extend(
+        {"type": "tool_use", "id": c.id, "name": c.nome, "input": c.argumentos}
+        for c in passo.turno.chamadas
+    )
+    resultados: list[BetaContentBlockParam] = []
+    for r in passo.resultados:
+        conteudo: list[BetaTextBlockParam | BetaImageBlockParam] = [
+            {"type": "text", "text": r.resultado.texto}
+        ]
+        conteudo.extend(_bloco_de_imagem(i) for i in r.resultado.imagens)
+        resultados.append(
+            {
+                "type": "tool_result",
+                "tool_use_id": r.id,
+                "content": conteudo,
+                "is_error": r.resultado.erro,
+            }
+        )
+    return [{"role": "assistant", "content": pedido}, {"role": "user", "content": resultados}]

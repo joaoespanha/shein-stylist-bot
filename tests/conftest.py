@@ -1,3 +1,4 @@
+import itertools
 import json
 from dataclasses import dataclass, field
 from datetime import date
@@ -9,6 +10,8 @@ import pytest
 
 from stylist_bot.banco import Banco
 from stylist_bot.carrinho import Cotacao, Print
+from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
+from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Mensagem, Stylist
 
 CHAT_LIBERADO = 111
@@ -21,6 +24,20 @@ PERSONA = "Você é a Fulana, stylist de teste. Fala com gírias de teste."
 class Chamada:
     system: str
     mensagens: list[Mensagem]
+    imagens: list[Imagem] = field(default_factory=list)
+    ferramentas: list[Ferramenta] = field(default_factory=list)
+    passos: list[Passo] = field(default_factory=list)
+    pode_chamar: bool = True
+
+
+_ids = itertools.count(1)
+
+
+def chamar(ferramenta: str, /, texto: str = "", **argumentos: Any) -> Turno:
+    """Um Turno roteirizado em que o modelo chama uma ferramenta."""
+    id_ = f"chamada-{next(_ids)}"
+    chamada = ChamadaDeFerramenta(id=id_, nome=ferramenta, argumentos=argumentos)
+    return Turno(texto, [chamada])
 
 
 @dataclass
@@ -32,10 +49,17 @@ class ChamadaComPrints:
 
 @dataclass
 class ModeloFalso:
-    """Faz o papel do Claude: grava cada chamada e devolve respostas prontas."""
+    """Faz o papel do Claude: grava cada chamada e devolve respostas prontas.
+
+    Na conversa, devolve primeiro os `turnos` roteirizados (ex.: `chamar("ver_categoria", ...)`)
+    e depois, como texto final, as `respostas`. Fora da conversa (reescrita do Resumo), devolve
+    os `resumos`."""
 
     respostas: list[str] = field(default_factory=list)
+    turnos: list[Turno] = field(default_factory=list)
     chamadas: list[Chamada] = field(default_factory=list)
+    resumos: list[str] = field(default_factory=list)
+    chamadas_sem_ferramentas: list[Chamada] = field(default_factory=list)
     leituras: list[dict[str, Any]] = field(default_factory=list)
     """O que o modelo "lê" nos prints, uma leitura por Faxina."""
     chamadas_com_prints: list[ChamadaComPrints] = field(default_factory=list)
@@ -46,11 +70,30 @@ class ModeloFalso:
         self.chamadas_com_prints.append(ChamadaComPrints(system, pedido, list(prints)))
         return json.dumps(self.leituras.pop(0))
 
-    async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
-        self.chamadas.append(Chamada(system, [dict(m) for m in mensagens]))  # type: ignore[misc]
+    async def conversar(
+        self,
+        system: str,
+        mensagens: list[Mensagem],
+        imagens: list[Imagem],
+        ferramentas: list[Ferramenta],
+        passos: list[Passo],
+        pode_chamar: bool,
+    ) -> Turno:
+        copia = [dict(m) for m in mensagens]
+        self.chamadas.append(
+            Chamada(system, copia, list(imagens), list(ferramentas), list(passos), pode_chamar)  # type: ignore[arg-type]
+        )
+        if self.turnos:
+            return self.turnos.pop(0)
         if self.respostas:
-            return self.respostas.pop(0)
-        return f"resposta {len(self.chamadas)}"
+            return Turno(self.respostas.pop(0))
+        return Turno(f"resposta {len(self.chamadas)}")
+
+    async def responder(self, system: str, mensagens: list[Mensagem]) -> str:
+        self.chamadas_sem_ferramentas.append(Chamada(system, [dict(m) for m in mensagens]))  # type: ignore[misc]
+        if self.resumos:
+            return self.resumos.pop(0)
+        return f"resumo {len(self.chamadas_sem_ferramentas)}"
 
 
 @dataclass
