@@ -1,3 +1,4 @@
+from decimal import Decimal
 from pathlib import Path
 
 import pytest
@@ -36,3 +37,14 @@ def test_banco_e_personalidade_ficam_na_pasta_de_dados() -> None:
     outra = carregar_config({**BASE, "DATA_DIR": "/app/data"})
     assert outra.caminho_banco == Path("/app/data/stylist.db")
     assert outra.caminho_persona == Path("/app/data/persona.md")
+
+
+def test_cambio_de_reserva_tem_padrao_e_aceita_virgula() -> None:
+    assert carregar_config(BASE).cambio_reserva == Decimal("5.70")
+    assert carregar_config({**BASE, "CAMBIO_RESERVA": " 5,85 "}).cambio_reserva == Decimal("5.85")
+
+
+@pytest.mark.parametrize("valor", ["abc", "0", "-1"])
+def test_cambio_de_reserva_invalido_da_erro_com_o_nome_dela(valor: str) -> None:
+    with pytest.raises(ValueError, match="CAMBIO_RESERVA"):
+        carregar_config({**BASE, "CAMBIO_RESERVA": valor})

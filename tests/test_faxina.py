@@ -1,0 +1,213 @@
+"""Faxina do carrinho pelo núcleo do bot: prints acumulados, leitura do modelo e a resposta."""
+
+from decimal import Decimal
+from pathlib import Path
+from typing import Any
+
+from conftest import (
+    CHAT_ESTRANHO,
+    CHAT_LIBERADO,
+    OUTRO_CHAT_LIBERADO,
+    PERSONA,
+    CambioFalso,
+    ModeloFalso,
+    novo_stylist,
+)
+
+from stylist_bot.carrinho import Cotacao, Print
+from stylist_bot.stylist import Stylist
+
+
+def item(
+    numero: int, nome: str, preco: float, tamanho: str = "M", nacional: bool = False
+) -> dict[str, Any]:
+    return {
+        "numero": numero,
+        "nome": nome,
+        "preco": preco,
+        "tamanho": tamanho,
+        "vendedor_nacional": nacional,
+    }
+
+
+def leitura(itens: list[dict[str, Any]], frete: float = 0, **resto: Any) -> dict[str, Any]:
+    """O JSON que o modelo devolve ao ler os prints (só itens e frete, se nada mais for dado)."""
+    return {
+        "comentario": "Bora pra Faxina.",
+        "itens": itens,
+        "frete": frete,
+        "repetidos": [],
+        "looks": [],
+        "se_comprar_so": {"itens": [], "motivo": ""},
+        **resto,
+    }
+
+
+def print_do_carrinho(n: int) -> Print:
+    return Print(media_type="image/jpeg", dados=f"print {n}".encode())
+
+
+async def test_prints_se_acumulam_por_chat_ate_a_faxina_mesmo_depois_de_reiniciar(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    antes = novo_stylist(caminho_banco, modelo)
+    assert antes.guardar_print(CHAT_LIBERADO, print_do_carrinho(1)) == 1
+    assert antes.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 2
+    assert antes.guardar_print(OUTRO_CHAT_LIBERADO, print_do_carrinho(9)) == 1
+
+    depois = novo_stylist(caminho_banco, modelo)
+    assert depois.guardar_print(CHAT_LIBERADO, print_do_carrinho(3)) == 3
+
+
+def test_print_de_chat_nao_liberado_e_ignorado(stylist: Stylist) -> None:
+    assert stylist.guardar_print(CHAT_ESTRANHO, print_do_carrinho(1)) is None
+
+
+async def test_faxina_le_todos_os_prints_e_responde_a_faxina(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    for n in (1, 2, 3):
+        stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(n))
+    modelo.leituras = [
+        leitura(
+            [
+                item(1, "Vestido midi floral", 59.90),
+                item(2, "Vestido midi floral", 59.90),
+                item(3, "Rasteirinha dourada", 39.90, tamanho="37"),
+                item(4, "Bolsa de palha", 29.90, tamanho="Único"),
+            ],
+            repetidos=[{"itens": [1, 2], "comentario": "o mesmo vestido duas vezes"}],
+            looks=[{"itens": [1, 3, 4], "ocasiao": "praia", "comentario": "leve e solar"}],
+            se_comprar_so={"itens": [1, 3], "motivo": "o vestido vira look com a rasteirinha"},
+        )
+    ]
+
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    [chamada] = modelo.chamadas_com_prints
+    assert chamada.prints == [print_do_carrinho(n) for n in (1, 2, 3)]
+    assert PERSONA in chamada.system
+    assert faxina is not None
+    assert "Bora pra Faxina." in faxina
+    assert "1. Vestido midi floral (M): R$ 59,90" in faxina
+    assert "3. Rasteirinha dourada (37): R$ 39,90" in faxina
+    assert "1 e 2: o mesmo vestido duas vezes" in faxina
+    assert "1 + 3 + 4 (praia): leve e solar" in faxina
+    assert "Se comprar só 2, compra esses: 1 e 3. O vestido vira look com a rasteirinha" in faxina
+    # R$ 189,60 de itens; ICMS por dentro de 20%: 189,60 / 0,8 = R$ 237,00.
+    assert "Total estimado: R$ 237,00" in faxina
+    assert "ICMS (20%): R$ 47,40" in faxina
+    assert "estimativa" in faxina.lower()
+    assert "Limite de isenção" not in faxina
+
+
+async def test_depois_da_faxina_os_prints_recomecam_e_a_conversa_lembra_dela(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [leitura([item(1, "Saia jeans", 49.90)])]
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    assert stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 1
+    await stylist.responder(CHAT_LIBERADO, "e a saia, combina com o quê?")
+    assert modelo.chamadas[-1].mensagens[-2:] == [
+        {"role": "assistant", "content": faxina},
+        {"role": "user", "content": "e a saia, combina com o quê?"},
+    ]
+
+
+async def test_faxina_sem_prints_pede_os_prints_sem_chamar_o_modelo(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    resposta = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    assert resposta is not None and "print" in resposta
+    assert modelo.chamadas_com_prints == []
+    assert await stylist.fazer_faxina(CHAT_ESTRANHO) is None
+
+
+async def test_item_de_vendedor_nacional_fica_fora_do_imposto(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [
+        leitura(
+            [item(1, "Top canelado", 40.00), item(2, "Short alfaiataria", 70.00, nacional=True)]
+        )
+    ]
+
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    assert faxina is not None
+    assert "2. Short alfaiataria (M): R$ 70,00, vendedor nacional" in faxina
+    # Só os R$ 40 pagam ICMS (R$ 10); o short entra pelo preço: 40 + 10 + 70.
+    assert "ICMS (20%): R$ 10,00" in faxina
+    assert "Total estimado: R$ 120,00" in faxina
+
+
+async def test_acima_de_50_dolares_sugere_dividir_o_pedido_com_o_limite_em_reais(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    # Câmbio falso de R$ 5,00: o limite é R$ 250,00.
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [
+        leitura(
+            [
+                item(1, "Vestido longo", 200.00),
+                item(2, "Macaquinho", 150.00),
+                item(3, "Blusa ombro a ombro", 90.00),
+                item(4, "Brinco argola", 40.00),
+            ]
+        )
+    ]
+
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    assert faxina is not None
+    assert "Limite de isenção (US$ 50 com frete, uns R$ 250,00)" in faxina
+    assert "- Pedido 1: itens 1 e 4 (R$ 240,00)" in faxina
+    assert "- Pedido 2: itens 2 e 3 (R$ 240,00)" in faxina
+    # Cada pedido de R$ 240 paga só ICMS: 240 / 0,8 = R$ 300; dois pedidos = R$ 600.
+    assert "cai para uns R$ 600,00" in faxina
+
+
+async def test_falha_na_ptax_usa_o_cambio_de_reserva_sem_quebrar_a_faxina(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    reserva = CambioFalso(Cotacao(Decimal("5.50"), data=None, reserva=True))
+    stylist = novo_stylist(caminho_banco, modelo, reserva)
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [leitura([item(1, "Saia midi", 80.00)])]
+
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    assert faxina is not None
+    assert "Câmbio de reserva (a PTAX não respondeu): R$ 5,50 por dólar." in faxina
+    assert "Total estimado: R$ 100,00" in faxina
+
+
+async def test_aliquota_de_icms_vem_do_estado_no_perfil_global(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.banco.definir_no_perfil_global(CHAT_LIBERADO, "estado", "São Paulo")
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [leitura([item(1, "Cropped", 83.00)])]
+
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    # SP cobra 17%: 83 / 0,83 = R$ 100,00, ICMS de R$ 17,00.
+    assert faxina is not None
+    assert "ICMS (17%): R$ 17,00" in faxina
+    assert "Total estimado: R$ 100,00" in faxina
+
+
+async def test_prints_sem_carrinho_pedem_outro_print_e_sao_descartados(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [leitura([])]
+
+    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+
+    assert faxina is not None and "Não achei itens do carrinho" in faxina
+    assert stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 1

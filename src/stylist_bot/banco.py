@@ -1,10 +1,12 @@
-"""Persistência em SQLite: Usuárias, Perfil e as mensagens da conversa."""
+"""Persistência em SQLite: Usuárias, Perfil, mensagens da conversa e prints do carrinho."""
 
 import json
 import sqlite3
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Literal
+
+from stylist_bot.carrinho import Print
 
 Papel = Literal["user", "assistant"]
 
@@ -30,6 +32,13 @@ CREATE TABLE IF NOT EXISTS mensagens (
     criada_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS mensagens_por_chat ON mensagens (chat_id, id);
+CREATE TABLE IF NOT EXISTS prints_pendentes (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    media_type TEXT NOT NULL,
+    dados BLOB NOT NULL,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -75,3 +84,38 @@ class Banco:
             )
         ]
         return PerfilNoPrompt(perfil_global=json.loads(perfil_global), categorias=categorias)
+
+    def guardar_print(self, chat_id: int, print_: Print) -> int:
+        """Guarda um print à espera da Faxina e devolve quantos estão esperando."""
+        with self._conexao:
+            self._conexao.execute(
+                "INSERT INTO prints_pendentes (chat_id, media_type, dados) VALUES (?, ?, ?)",
+                (chat_id, print_.media_type, print_.dados),
+            )
+        (quantos,) = self._conexao.execute(
+            "SELECT count(*) FROM prints_pendentes WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        return int(quantos)
+
+    def prints_pendentes(self, chat_id: int) -> list[Print]:
+        return [
+            Print(media_type=media_type, dados=bytes(dados))
+            for media_type, dados in self._conexao.execute(
+                "SELECT media_type, dados FROM prints_pendentes WHERE chat_id = ? ORDER BY id",
+                (chat_id,),
+            )
+        ]
+
+    def descartar_prints(self, chat_id: int) -> None:
+        with self._conexao:
+            self._conexao.execute("DELETE FROM prints_pendentes WHERE chat_id = ?", (chat_id,))
+
+    def definir_no_perfil_global(self, chat_id: int, chave: str, valor: str) -> None:
+        with self._conexao:
+            self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
+            self._conexao.execute(
+                # A chave vai entre aspas no caminho JSON, para aceitar espaço e acento.
+                """UPDATE usuarias SET perfil_global = json_set(perfil_global, '$."' || ? || '"', ?)
+                WHERE chat_id = ?""",
+                (chave, valor, chat_id),
+            )

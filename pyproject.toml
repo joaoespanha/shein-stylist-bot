@@ -6,6 +6,7 @@ readme = "README.md"
 requires-python = ">=3.12"
 dependencies = [
     "anthropic>=2.20",
+    "httpx>=0.28",
     "python-telegram-bot>=22.8",
 ]
 

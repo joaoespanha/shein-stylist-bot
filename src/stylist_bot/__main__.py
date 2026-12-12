@@ -7,6 +7,7 @@ import sys
 from stylist_bot.banco import Banco
 from stylist_bot.claude import Claude
 from stylist_bot.config import carregar_config
+from stylist_bot.ptax import Ptax
 from stylist_bot.stylist import Stylist
 from stylist_bot.telegram import criar_app
 
@@ -30,6 +31,7 @@ def main() -> None:
         banco=Banco(config.caminho_banco),
         modelo=Claude(),
         persona=config.caminho_persona.read_text(encoding="utf-8"),
+        cambio=Ptax(reserva=config.cambio_reserva),
     )
     log.info("Bot no ar com %d chat(s) liberado(s).", len(config.chats_liberados))
     criar_app(config.telegram_token, stylist).run_polling()
