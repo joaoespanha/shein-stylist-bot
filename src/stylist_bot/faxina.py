@@ -19,6 +19,7 @@ from stylist_bot.carrinho import (
     estimar,
     soma,
 )
+from stylist_bot.perfil import CarrinhoNoPerfil
 
 PEDIDO = """\
 Estes são prints do carrinho da Shein da Usuária. Faça a Faxina do carrinho e responda \
@@ -28,7 +29,11 @@ prints se sobrepõem e a mesma linha do carrinho aparece em dois deles, conte um
 nome: curto, em português, até 5 palavras (tipo de peça + detalhe). preco: em reais, o \
 preço que o carrinho cobra (com desconto, se houver). tamanho: o escolhido, ou "" se não \
 aparece. vendedor_nacional: true só se o print indicar que o item sai do Brasil \
-(vendedor nacional, armazém local, envio nacional).
+(vendedor nacional, armazém local, envio nacional). tipo_de_peca: no singular, ex.: \
+vestido, calça, sandália. descricao: uma frase curta da peça (cor, estampa, modelagem, \
+tecido). categoria: a Categoria de gosto em que a peça cabe, uma ocasião ("praia") ou um \
+tipo de peça ("vestido de festa"); se uma Categoria que ela já tem serve, use o nome \
+exato dela.
 - frete: o frete em reais, se aparecer no print; senão 0.
 - repetidos: grupos de itens iguais ou que cumprem a mesma função, com um comentário \
 curto de qual manter.
@@ -36,7 +41,11 @@ curto de qual manter.
 comentário curto.
 - se_comprar_so: se ela fosse comprar só alguns, quais rendem mais (formam Looks e não se \
 repetem), com o motivo numa frase. Itens vazio se o carrinho já está enxuto.
+- cortar: os itens que ela deveria tirar do carrinho (o repetido que não fica, o que \
+não conversa com nada), cada um com o motivo curto. Vazio se nada sai.
 - comentario: uma frase de abertura, no seu tom.
+- leitura_de_estilo: de 2 a 4 frases sobre o que o carrinho mostra do estilo dela \
+(cores, modelagens, ocasiões). Não diga que guardou ou anotou nada.
 Use os números dos itens para se referir a eles. Critique as peças, nunca o corpo dela. \
 Não invente itens que não aparecem nos prints."""
 
@@ -71,6 +80,8 @@ ESQUEMA = _objeto(
         "items": _objeto(itens=_NUMEROS, ocasiao={"type": "string"}, comentario={"type": "string"}),
     },
     se_comprar_so=_objeto(itens=_NUMEROS, motivo={"type": "string"}),
+    cortar={"type": "array", "items": _objeto(item={"type": "integer"}, motivo={"type": "string"})},
+    leitura_de_estilo={"type": "string"},
 )
 
 SEM_PRINTS = "Ainda não chegou nenhum print do carrinho aqui. Manda os prints que eu faço a Faxina."
@@ -109,6 +120,14 @@ class Look:
 
 
 @dataclass(frozen=True)
+class Corte:
+    """Um item que a Faxina manda tirar do carrinho: ele não vira Sinal."""
+
+    item: int
+    motivo: str
+
+
+@dataclass(frozen=True)
 class Leitura:
     """O que o modelo leu nos prints, com a opinião de stylist."""
 
@@ -119,6 +138,13 @@ class Leitura:
     looks: list[Look]
     se_comprar_so: list[int]
     motivo: str
+    cortar: list[Corte]
+    leitura_de_estilo: str
+
+    def mantidos(self) -> list[Item]:
+        """Os itens que ficaram no carrinho depois da Faxina: viram Sinais fracos."""
+        cortados = {c.item for c in self.cortar}
+        return [i for i in self.itens if i.numero not in cortados]
 
 
 class LeituraInvalida(Exception):
@@ -135,6 +161,9 @@ def ler(bruta: str) -> Leitura:
                 preco=Decimal(i["preco"]),
                 tamanho=str(i["tamanho"]).strip(),
                 vendedor_nacional=bool(i["vendedor_nacional"]),
+                tipo_de_peca=str(i["tipo_de_peca"]).strip(),
+                descricao=str(i["descricao"]).strip(),
+                categoria=str(i["categoria"]).strip(),
             )
             for i in dados["itens"]
         ]
@@ -157,6 +186,12 @@ def ler(bruta: str) -> Leitura:
             ],
             se_comprar_so=numeros(dados["se_comprar_so"]["itens"]),
             motivo=str(dados["se_comprar_so"]["motivo"]).strip(),
+            cortar=[
+                Corte(int(c["item"]), str(c["motivo"]).strip())
+                for c in dados["cortar"]
+                if int(c["item"]) in existentes
+            ],
+            leitura_de_estilo=str(dados["leitura_de_estilo"]).strip(),
         )
     except (ValueError, KeyError, TypeError, ArithmeticError) as erro:
         raise LeituraInvalida(bruta[:200]) from erro
@@ -194,6 +229,8 @@ def escrever(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal) -> str:
                 for look in looks
             )
         )
+    if leitura.cortar:
+        blocos.append("Cortaria:\n" + "\n".join(f"- {c.item}: {c.motivo}" for c in leitura.cortar))
     if 0 < len(leitura.se_comprar_so) < len(leitura.itens):
         blocos.append(
             f"Se comprar só {len(leitura.se_comprar_so)}, compra esses: "
@@ -202,6 +239,31 @@ def escrever(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal) -> str:
     blocos.append(_estimativa(leitura, cotacao, aliquota))
     blocos.append("É estimativa: o valor final sai no checkout da Shein.")
     return "\n\n".join(b for b in blocos if b)
+
+
+def escrever_leitura_de_estilo(no_perfil: CarrinhoNoPerfil, leitura_de_estilo: str) -> str:
+    """A mensagem depois da Faxina: a Leitura de estilo (vazia fora da primeira Faxina) e o
+    que foi gravado no Perfil. Só conta o que o código gravou, nunca o que o modelo disse."""
+    blocos = [leitura_de_estilo]
+    if no_perfil.categorias:
+        blocos.append(
+            "Anotei no seu Perfil, como pista do seu gosto:\n"
+            + "\n".join(f"- {c}: {_itens(n)}" for c, n in no_perfil.categorias.items())
+        )
+    if no_perfil.tamanhos:
+        tamanhos = [f"{t} em {peca}" for peca, t in no_perfil.tamanhos.items()]
+        blocos.append(f"Tamanho habitual: {_e(tamanhos)}. Se não for, me corrige.")
+    for pendencia, numeros in no_perfil.pendencias.items():
+        blocos.append(
+            f"{'O item' if len(numeros) == 1 else 'Os itens'} {_e(numeros)} eu poria em "
+            f'"{pendencia.sugerida}", que parece a "{pendencia.parecida}" que você já tem. '
+            "Junto nela ou crio uma Categoria nova?"
+        )
+    return "\n\n".join(b for b in blocos if b)
+
+
+def _itens(numeros: list[int]) -> str:
+    return f"{'item' if len(numeros) == 1 else 'itens'} {_e(numeros)}"
 
 
 def _estimativa(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal) -> str:
@@ -270,7 +332,7 @@ def reais(valor: Decimal) -> str:
     return "R$ " + f"{centavos:,.2f}".replace(",", "_").replace(".", ",").replace("_", ".")
 
 
-def _e(numeros: list[int]) -> str:
+def _e(numeros: list[int] | list[str]) -> str:
     """[1, 2, 3] vira "1, 2 e 3"."""
     textos = [str(n) for n in numeros]
     if len(textos) < 2:

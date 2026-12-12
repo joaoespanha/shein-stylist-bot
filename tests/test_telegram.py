@@ -35,3 +35,12 @@ async def test_canal_manda_aviso_foto_e_lista() -> None:
     await canal.avisar("garimpando")
     await canal.enviar_moodboard(Imagem("image/png", b"png"), "lista")
     assert enviados == [("texto", "garimpando"), ("foto", b"png"), ("texto", "lista")]
+
+
+def test_resposta_em_varias_mensagens_sai_em_ordem_e_cada_uma_partida_no_limite() -> None:
+    from stylist_bot.telegram import LIMITE_TELEGRAM, partes_da_resposta
+
+    longa = "x" * (LIMITE_TELEGRAM + 1)
+    assert partes_da_resposta(["Faxina", longa]) == ["Faxina", "x" * LIMITE_TELEGRAM, "x"]
+    assert partes_da_resposta("oi") == ["oi"]
+    assert partes_da_resposta(None) == []

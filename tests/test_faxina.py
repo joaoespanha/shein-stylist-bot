@@ -19,7 +19,14 @@ from stylist_bot.stylist import Stylist
 
 
 def item(
-    numero: int, nome: str, preco: float, tamanho: str = "M", nacional: bool = False
+    numero: int,
+    nome: str,
+    preco: float,
+    tamanho: str = "M",
+    nacional: bool = False,
+    tipo_de_peca: str = "vestido",
+    categoria: str = "casual",
+    descricao: str = "",
 ) -> dict[str, Any]:
     return {
         "numero": numero,
@@ -27,6 +34,9 @@ def item(
         "preco": preco,
         "tamanho": tamanho,
         "vendedor_nacional": nacional,
+        "tipo_de_peca": tipo_de_peca,
+        "descricao": descricao or f"descrição de {nome.lower()}",
+        "categoria": categoria,
     }
 
 
@@ -39,12 +49,25 @@ def leitura(itens: list[dict[str, Any]], frete: float = 0, **resto: Any) -> dict
         "repetidos": [],
         "looks": [],
         "se_comprar_so": {"itens": [], "motivo": ""},
+        "cortar": [],
+        "leitura_de_estilo": "Seu carrinho é leve e solar.",
         **resto,
     }
 
 
 def print_do_carrinho(n: int) -> Print:
     return Print(media_type="image/jpeg", dados=f"print {n}".encode())
+
+
+async def faxinar(stylist: Stylist, chat_id: int = CHAT_LIBERADO) -> list[str]:
+    """As mensagens que a Faxina manda: a Faxina e, se houver, a Leitura de estilo."""
+    mensagens = await stylist.fazer_faxina(chat_id)
+    assert mensagens is not None
+    return mensagens
+
+
+async def faxina_de(stylist: Stylist) -> str:
+    return (await faxinar(stylist))[0]
 
 
 async def test_prints_se_acumulam_por_chat_ate_a_faxina_mesmo_depois_de_reiniciar(
@@ -82,12 +105,11 @@ async def test_faxina_le_todos_os_prints_e_responde_a_faxina(
         )
     ]
 
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    faxina = await faxina_de(stylist)
 
     [chamada] = modelo.chamadas_com_prints
     assert chamada.prints == [print_do_carrinho(n) for n in (1, 2, 3)]
     assert PERSONA in chamada.system
-    assert faxina is not None
     assert "Bora pra Faxina." in faxina
     assert "1. Vestido midi floral (M): R$ 59,90" in faxina
     assert "3. Rasteirinha dourada (37): R$ 39,90" in faxina
@@ -106,12 +128,13 @@ async def test_depois_da_faxina_os_prints_recomecam_e_a_conversa_lembra_dela(
 ) -> None:
     stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
     modelo.leituras = [leitura([item(1, "Saia jeans", 49.90)])]
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    mensagens = await faxinar(stylist)
 
     assert stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 1
     await stylist.responder(CHAT_LIBERADO, "e a saia, combina com o quê?")
+    # A Faxina e a Leitura de estilo entram juntas, numa mensagem só da stylist.
     assert modelo.chamadas[-1].mensagens[-2:] == [
-        {"role": "assistant", "content": faxina},
+        {"role": "assistant", "content": "\n\n".join(mensagens)},
         {"role": "user", "content": "e a saia, combina com o quê?"},
     ]
 
@@ -119,9 +142,9 @@ async def test_depois_da_faxina_os_prints_recomecam_e_a_conversa_lembra_dela(
 async def test_faxina_sem_prints_pede_os_prints_sem_chamar_o_modelo(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
-    resposta = await stylist.fazer_faxina(CHAT_LIBERADO)
+    [resposta] = await faxinar(stylist)
 
-    assert resposta is not None and "print" in resposta
+    assert "print" in resposta
     assert modelo.chamadas_com_prints == []
     assert await stylist.fazer_faxina(CHAT_ESTRANHO) is None
 
@@ -136,9 +159,8 @@ async def test_item_de_vendedor_nacional_fica_fora_do_imposto(
         )
     ]
 
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    faxina = await faxina_de(stylist)
 
-    assert faxina is not None
     assert "2. Short alfaiataria (M): R$ 70,00, vendedor nacional" in faxina
     # Só os R$ 40 pagam ICMS (R$ 10); o short entra pelo preço: 40 + 10 + 70.
     assert "ICMS (20%): R$ 10,00" in faxina
@@ -161,9 +183,8 @@ async def test_acima_de_50_dolares_sugere_dividir_o_pedido_com_o_limite_em_reais
         )
     ]
 
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    faxina = await faxina_de(stylist)
 
-    assert faxina is not None
     assert "Limite de isenção (US$ 50 com frete, uns R$ 250,00)" in faxina
     assert "- Pedido 1: itens 1 e 4 (R$ 240,00)" in faxina
     assert "- Pedido 2: itens 2 e 3 (R$ 240,00)" in faxina
@@ -179,9 +200,8 @@ async def test_falha_na_ptax_usa_o_cambio_de_reserva_sem_quebrar_a_faxina(
     stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
     modelo.leituras = [leitura([item(1, "Saia midi", 80.00)])]
 
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    faxina = await faxina_de(stylist)
 
-    assert faxina is not None
     assert "Câmbio de reserva (a PTAX não respondeu): R$ 5,50 por dólar." in faxina
     assert "Total estimado: R$ 100,00" in faxina
 
@@ -193,10 +213,9 @@ async def test_aliquota_de_icms_vem_do_estado_no_perfil_global(
     stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
     modelo.leituras = [leitura([item(1, "Cropped", 83.00)])]
 
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    faxina = await faxina_de(stylist)
 
     # SP cobra 17%: 83 / 0,83 = R$ 100,00, ICMS de R$ 17,00.
-    assert faxina is not None
     assert "ICMS (17%): R$ 17,00" in faxina
     assert "Total estimado: R$ 100,00" in faxina
 
@@ -207,7 +226,7 @@ async def test_prints_sem_carrinho_pedem_outro_print_e_sao_descartados(
     stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
     modelo.leituras = [leitura([])]
 
-    faxina = await stylist.fazer_faxina(CHAT_LIBERADO)
+    faxina = await faxina_de(stylist)
 
-    assert faxina is not None and "Não achei itens do carrinho" in faxina
+    assert "Não achei itens do carrinho" in faxina
     assert stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2)) == 1

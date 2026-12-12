@@ -1,11 +1,15 @@
 """O Perfil visto pela conversa: Sinais, Referências, Resumo da Categoria e Perfil global."""
 
+import asyncio
 import difflib
 import logging
 import unicodedata
+from collections import Counter
+from dataclasses import dataclass, field
 from typing import Any, Protocol
 
-from stylist_bot.banco import Banco, Forca
+from stylist_bot.banco import Banco, Forca, Pendencia
+from stylist_bot.carrinho import Item
 from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
 
@@ -26,6 +30,9 @@ habitual quando houver. Responda só com o novo Resumo, sem introdução e sem e
 fortes pesam mais que fracos; o mais recente vence quando houver contradição."""
 
 CAMPOS_DO_PERFIL_GLOBAL = ("tamanho habitual", "evita", "cartela", "estado")
+
+TAMANHOS_SEM_NUMERO = {"unico", "u", "tamanho unico", "one size", "os"}
+"""Já normalizados: "Único" não diz nada do Tamanho habitual dela."""
 
 
 class ModeloDoResumo(Protocol):
@@ -81,6 +88,16 @@ async def registrar_sinal(
     Se a reescrita falhar ou vier vazia, o Sinal fica guardado, o Resumo antigo fica e a
     função devolve None (o próximo Sinal refaz o Resumo com todo o Histórico)."""
     banco.registrar_sinal(chat_id, categoria, forca, motivo, referencia_id)
+    return await reescrever_resumo(banco, modelo, chat_id, categoria)
+
+
+async def reescrever_resumo(
+    banco: Banco, modelo: ModeloDoResumo, chat_id: int, categoria: str
+) -> str | None:
+    """Reescreve o Resumo da Categoria a partir dos Sinais já guardados no Histórico dela.
+
+    Para quem grava vários Sinais de uma vez: grava todos e reescreve uma vez só. Devolve o
+    Resumo novo; se a reescrita falhar ou vier vazia, o Resumo antigo fica e devolve None."""
     visao = banco.categoria(chat_id, categoria, imagens=0)
     antigo = visao.resumo if visao else ""
     sinais = banco.buscar_sinais(chat_id, categoria=categoria, limite=SINAIS_NA_REESCRITA)
@@ -100,6 +117,89 @@ async def registrar_sinal(
         return None
     banco.definir_resumo(chat_id, categoria, resumo)
     return resumo
+
+
+@dataclass(frozen=True)
+class CarrinhoNoPerfil:
+    """O que a Faxina gravou no Perfil, para a stylist contar só o que foi gravado de fato."""
+
+    categorias: dict[str, list[int]] = field(default_factory=dict)
+    """Categoria -> números dos itens do carrinho que viraram Sinal fraco nela."""
+    tamanhos: dict[str, str] = field(default_factory=dict)
+    """Tipo de peça (como a Faxina leu) -> Tamanho habitual gravado agora (só o que mudou)."""
+    pendencias: dict[Pendencia, list[int]] = field(default_factory=dict)
+    """Categorias deduzidas parecidas com uma dela -> itens cujo Sinal espera a resposta."""
+
+
+async def alimentar_com_o_carrinho(
+    banco: Banco, modelo: ModeloDoResumo, chat_id: int, itens: list[Item]
+) -> CarrinhoNoPerfil:
+    """Os itens que ficaram na Faxina viram Sinais fracos (só texto) e reescrevem os Resumos."""
+    existentes = banco.nomes_das_categorias(chat_id)
+    novas: dict[str, str] = {}
+    """Categorias que esta Faxina criou, pelo nome normalizado: grafias diferentes do mesmo
+    nome deduzido (nenhuma é dela) ficam numa só, sem pergunta."""
+    categorias: dict[str, list[int]] = {}
+    pendencias: dict[Pendencia, list[int]] = {}
+    for item in itens:
+        motivo = _motivo_do_item(item)
+        nome = item.categoria
+        if not nome:
+            banco.registrar_sinal(chat_id, None, "fraco", motivo)
+            continue
+        if nome not in existentes:
+            if normalizar(nome) in novas:
+                nome = novas[normalizar(nome)]
+            elif (parecida := categoria_parecida(nome, existentes)) is not None:
+                # A mesma regra do gosto declarado: nome parecido só junta se ela confirmar.
+                sinal_id = banco.registrar_sinal(chat_id, None, "fraco", motivo)
+                banco.guardar_pendencia(chat_id, sinal_id, nome, parecida)
+                pendencias.setdefault(Pendencia(nome, parecida), []).append(item.numero)
+                continue
+            else:
+                novas[normalizar(nome)] = nome
+        banco.registrar_sinal(chat_id, nome, "fraco", motivo)
+        categorias.setdefault(nome, []).append(item.numero)
+    # Uma reescrita por Categoria, todas ao mesmo tempo: cada uma mexe só no seu Resumo.
+    await asyncio.gather(*(reescrever_resumo(banco, modelo, chat_id, c) for c in categorias))
+    return CarrinhoNoPerfil(
+        categorias=categorias,
+        tamanhos=_deduzir_tamanhos(banco, chat_id, itens),
+        pendencias=pendencias,
+    )
+
+
+def _deduzir_tamanhos(banco: Banco, chat_id: int, itens: list[Item]) -> dict[str, str]:
+    """O tamanho que mais aparece em cada tipo de peça vira o Tamanho habitual (ADR 0002),
+    sem passar por cima do que ela declarou. Empate não vira nada: seria chute."""
+    por_tipo: dict[str, Counter[str]] = {}
+    nomes: dict[str, str] = {}
+    for item in itens:
+        tamanho = item.tamanho.strip().upper()
+        if not item.tipo_de_peca or not tamanho or normalizar(tamanho) in TAMANHOS_SEM_NUMERO:
+            continue
+        chave = chave_do_tamanho_habitual(item.tipo_de_peca)
+        nomes.setdefault(chave, item.tipo_de_peca.strip().lower())
+        por_tipo.setdefault(chave, Counter())[tamanho] += 1
+    gravados: dict[str, str] = {}
+    perfil_global = banco.perfil_global(chat_id)
+    for chave, contagem in por_tipo.items():
+        (tamanho, vezes), *resto = contagem.most_common(2)
+        if resto and resto[0][1] == vezes:
+            continue
+        atual = perfil_global.get(chave)
+        if atual is not None and banco.origem_no_perfil_global(chat_id, chave) != "carrinho":
+            continue
+        if atual != tamanho:
+            banco.definir_no_perfil_global(chat_id, chave, tamanho, origem="carrinho")
+            gravados[nomes[chave]] = tamanho
+    return gravados
+
+
+def _motivo_do_item(item: Item) -> str:
+    tamanho = f" ({item.tamanho})" if item.tamanho else ""
+    descricao = f": {item.descricao}" if item.descricao else ""
+    return f"Item do carrinho que ficou na Faxina: {item.nome}{tamanho}{descricao}"
 
 
 GUARDAR_REFERENCIA = Ferramenta(
@@ -173,6 +273,30 @@ BUSCAR_SINAIS = Ferramenta(
             "categoria": {"type": "string"},
             "limite": {"type": "integer", "minimum": 1, "maximum": 50},
         },
+    },
+)
+
+
+CONFIRMAR_CATEGORIA_DO_CARRINHO = Ferramenta(
+    nome="confirmar_categoria_do_carrinho",
+    descricao=(
+        "Resolve a pergunta feita depois da Faxina sobre uma Categoria deduzida do carrinho "
+        "parecida com uma que ela já tem. Chame só depois que ela responder: juntar=true põe "
+        "os Sinais na Categoria dela; juntar=false cria a Categoria sugerida."
+    ),
+    esquema={
+        "type": "object",
+        "properties": {
+            "sugerida": {
+                "type": "string",
+                "description": "O nome sugerido na pergunta, entre aspas, como estava.",
+            },
+            "juntar": {
+                "type": "boolean",
+                "description": "true se ela disse que é a mesma Categoria que ela já tem.",
+            },
+        },
+        "required": ["sugerida", "juntar"],
     },
 )
 
@@ -287,7 +411,34 @@ def registrar_ferramentas(
             )
         )
 
+    async def confirmar_categoria_do_carrinho(argumentos: dict[str, Any]) -> Resultado:
+        sugerida = str(argumentos["sugerida"]).strip()
+        pendencias = banco.pendencias(chat_id)
+        pendencia = next((p for p in pendencias if p.sugerida == sugerida), None) or next(
+            (p for p in pendencias if normalizar(p.sugerida) == normalizar(sugerida)), None
+        )
+        if pendencia is None:
+            abertas = ", ".join(f'"{p.sugerida}" (parecida com "{p.parecida}")' for p in pendencias)
+            return Resultado(
+                f'Nada foi gravado: não há pergunta sobre "{sugerida}". Pendentes: {abertas}.',
+                erro=True,
+            )
+        destino = pendencia.parecida if argumentos.get("juntar") else pendencia.sugerida
+        quantos = banco.resolver_pendencia(chat_id, pendencia.sugerida, destino)
+        resumo = await reescrever_resumo(banco, modelo, chat_id, destino)
+        sobre_o_resumo = (
+            f"Resumo da Categoria agora: {resumo}"
+            if resumo is not None
+            else "O Resumo da Categoria não foi refeito agora; será no próximo Sinal."
+        )
+        return Resultado(
+            f'{quantos} Sinal(is) do carrinho guardado(s) em "{destino}". {sobre_o_resumo}'
+        )
+
     caixa.registrar(GUARDAR_REFERENCIA, guardar_referencia)
     caixa.registrar(ATUALIZAR_PERFIL_GLOBAL, atualizar_perfil_global)
     caixa.registrar(VER_CATEGORIA, ver_categoria)
     caixa.registrar(BUSCAR_SINAIS, buscar_sinais)
+    # Só existe enquanto há pergunta da Faxina sem resposta: fora disso, é ruído no prompt.
+    if banco.pendencias(chat_id):
+        caixa.registrar(CONFIRMAR_CATEGORIA_DO_CARRINHO, confirmar_categoria_do_carrinho)

@@ -1,6 +1,7 @@
 """O núcleo do bot: decide se responde, monta o prompt e guarda a conversa."""
 
 import asyncio
+import logging
 from collections import defaultdict
 from collections.abc import Callable
 from datetime import date
@@ -21,6 +22,8 @@ from stylist_bot.ferramentas import (
 from stylist_bot.imagem import Imagem
 from stylist_bot.prompt import montar_system
 from stylist_bot.sugestoes import Baixador, Canal, Vitrine, hoje_no_brasil
+
+log = logging.getLogger(__name__)
 
 JANELA_DA_CONVERSA = 20
 """Quantas mensagens recentes da conversa vão para o modelo."""
@@ -132,34 +135,55 @@ class Stylist:
             return None
         return self.banco.guardar_print(chat_id, print_)
 
-    async def fazer_faxina(self, chat_id: int) -> str | None:
-        """Faxina do carrinho com todos os prints que chegaram desde a última."""
+    async def fazer_faxina(self, chat_id: int) -> list[str] | None:
+        """Faxina do carrinho com todos os prints que chegaram desde a última. Devolve as
+        mensagens a mandar, em ordem: a Faxina e, se houver, a Leitura de estilo."""
         if not self.liberado(chat_id):
             return None
         prints = self.banco.prints_pendentes(chat_id)
         if not prints:
-            return faxina.SEM_PRINTS
+            return [faxina.SEM_PRINTS]
+        # A trava cobre também a reescrita dos Resumos: nenhuma mensagem dela, nem reação,
+        # mexe no Perfil no meio do caminho.
         async with self._travas[chat_id]:
             return await self._faxina(chat_id, prints)
 
-    async def _faxina(self, chat_id: int, prints: list[Print]) -> str:
-        perfil = self.banco.perfil_no_prompt(chat_id)
+    async def _faxina(self, chat_id: int, prints: list[Print]) -> list[str]:
+        perfil_no_prompt = self.banco.perfil_no_prompt(chat_id)
         bruta = await self.modelo.responder_em_json(
-            montar_system(self.persona, perfil), faxina.PEDIDO, prints, faxina.ESQUEMA
+            montar_system(self.persona, perfil_no_prompt), faxina.PEDIDO, prints, faxina.ESQUEMA
         )
         try:
             leitura = faxina.ler(bruta)
         except faxina.LeituraInvalida as erro:
             raise ModeloIndisponivel("leitura do carrinho fora do esquema") from erro
-        aliquota = faxina.aliquota_icms(perfil.perfil_global.get("estado"))
-        resposta = remover_emoji(faxina.escrever(leitura, await self.cambio.dolar(), aliquota))
-        # Entra na conversa, para ela poder perguntar sobre a Faxina depois.
+        aliquota = faxina.aliquota_icms(perfil_no_prompt.perfil_global.get("estado"))
+        mensagens = [remover_emoji(faxina.escrever(leitura, await self.cambio.dolar(), aliquota))]
+        if mantidos := leitura.mantidos():
+            # A Leitura de estilo completa é só a inicial, quando o Perfil ainda não tem
+            # Categorias; depois, só o que foi gravado.
+            primeira = not perfil_no_prompt.categorias
+            try:
+                no_perfil = await perfil.alimentar_com_o_carrinho(
+                    self.banco, self.modelo, chat_id, mantidos
+                )
+            except Exception:
+                # A Faxina já está pronta: sai sem a Leitura, que contaria algo não gravado.
+                log.exception("O carrinho não alimentou o Perfil")
+            else:
+                texto = faxina.escrever_leitura_de_estilo(
+                    no_perfil, leitura.leitura_de_estilo if primeira else ""
+                )
+                if texto:
+                    mensagens.append(remover_emoji(texto))
+        # Entra na conversa, para ela poder perguntar sobre a Faxina (e responder a pergunta de
+        # Categoria) depois. Numa mensagem só, para a conversa não ter duas seguidas da stylist.
         self.banco.guardar_mensagem(
             chat_id, "user", f"[Mandou {len(prints)} print(s) do carrinho e pediu a Faxina]"
         )
-        self.banco.guardar_mensagem(chat_id, "assistant", resposta)
+        self.banco.guardar_mensagem(chat_id, "assistant", "\n\n".join(mensagens))
         self.banco.descartar_prints(chat_id)
-        return resposta
+        return mensagens
 
     def _janela_da_conversa(self, chat_id: int) -> list[Mensagem]:
         janela: list[Mensagem] = [

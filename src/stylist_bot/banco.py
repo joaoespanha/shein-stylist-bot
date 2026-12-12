@@ -6,13 +6,15 @@ from dataclasses import dataclass
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
-from typing import Literal
+from typing import Literal, cast
 
 from stylist_bot.carrinho import Print
 from stylist_bot.imagem import Imagem
 
 Papel = Literal["user", "assistant"]
 Forca = Literal["fraco", "forte"]
+Origem = Literal["declarado", "carrinho"]
+"""De onde veio um valor do Perfil global: ela disse, ou a Faxina deduziu dos prints."""
 
 LIMITE_DE_SINAIS = 50
 """O máximo de Sinais que uma busca devolve."""
@@ -104,6 +106,30 @@ CREATE INDEX IF NOT EXISTS custos_por_dia ON custos (dia);
 """
 
 
+ESQUEMA_DO_CARRINHO = """
+CREATE TABLE IF NOT EXISTS origens_do_perfil_global (
+    chat_id INTEGER NOT NULL,
+    chave TEXT NOT NULL,
+    origem TEXT NOT NULL CHECK (origem IN ('declarado', 'carrinho')),
+    PRIMARY KEY (chat_id, chave)
+);
+CREATE TABLE IF NOT EXISTS sinais_pendentes (
+    sinal_id INTEGER PRIMARY KEY REFERENCES sinais (id),
+    chat_id INTEGER NOT NULL,
+    sugerida TEXT NOT NULL,
+    parecida TEXT NOT NULL
+);
+"""
+
+
+@dataclass(frozen=True)
+class Pendencia:
+    """Sinais do carrinho à espera de ela dizer se a Categoria `sugerida` é a `parecida`."""
+
+    sugerida: str
+    parecida: str
+
+
 @dataclass(frozen=True)
 class CustoDoDia:
     total: Decimal
@@ -157,6 +183,7 @@ class Banco:
         self._conexao.executescript(ESQUEMA_DO_GOSTO)
         self._conexao.executescript(ESQUEMA_BUSCAS)
         self._conexao.executescript(ESQUEMA_CUSTOS)
+        self._conexao.executescript(ESQUEMA_DO_CARRINHO)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -212,7 +239,9 @@ class Banco:
         with self._conexao:
             self._conexao.execute("DELETE FROM prints_pendentes WHERE chat_id = ?", (chat_id,))
 
-    def definir_no_perfil_global(self, chat_id: int, chave: str, valor: str) -> None:
+    def definir_no_perfil_global(
+        self, chat_id: int, chave: str, valor: str, origem: Origem = "declarado"
+    ) -> None:
         with self._conexao:
             self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
             (bruto,) = self._conexao.execute(
@@ -225,6 +254,19 @@ class Banco:
                 "UPDATE usuarias SET perfil_global = ? WHERE chat_id = ?",
                 (json.dumps(perfil_global, ensure_ascii=False), chat_id),
             )
+            self._conexao.execute(
+                """INSERT OR REPLACE INTO origens_do_perfil_global (chat_id, chave, origem)
+                VALUES (?, ?, ?)""",
+                (chat_id, chave, origem),
+            )
+
+    def origem_no_perfil_global(self, chat_id: int, chave: str) -> Origem | None:
+        """None para valores gravados antes de a origem existir: contam como declarados."""
+        linha = self._conexao.execute(
+            "SELECT origem FROM origens_do_perfil_global WHERE chat_id = ? AND chave = ?",
+            (chat_id, chave),
+        ).fetchone()
+        return None if linha is None else cast(Origem, linha[0])
 
     def perfil_global(self, chat_id: int) -> dict[str, str]:
         return self.perfil_no_prompt(chat_id).perfil_global
@@ -309,6 +351,39 @@ class Banco:
             Sinal(forca=forca, motivo=motivo, categoria=nome, criado_em=criado_em)
             for forca, motivo, nome, criado_em in self._conexao.execute(consulta, parametros)
         ]
+
+    def guardar_pendencia(self, chat_id: int, sinal_id: int, sugerida: str, parecida: str) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                """INSERT INTO sinais_pendentes (sinal_id, chat_id, sugerida, parecida)
+                VALUES (?, ?, ?, ?)""",
+                (sinal_id, chat_id, sugerida, parecida),
+            )
+
+    def pendencias(self, chat_id: int) -> list[Pendencia]:
+        return [
+            Pendencia(sugerida, parecida)
+            for sugerida, parecida in self._conexao.execute(
+                """SELECT sugerida, parecida FROM sinais_pendentes WHERE chat_id = ?
+                GROUP BY sugerida, parecida ORDER BY min(sinal_id)""",
+                (chat_id,),
+            )
+        ]
+
+    def resolver_pendencia(self, chat_id: int, sugerida: str, categoria: str) -> int:
+        """Põe na `categoria` os Sinais pendentes da `sugerida`; devolve quantos eram."""
+        categoria_id = self.garantir_categoria(chat_id, categoria)
+        with self._conexao:
+            cursor = self._conexao.execute(
+                """UPDATE sinais SET categoria_id = ? WHERE id IN (
+                    SELECT sinal_id FROM sinais_pendentes WHERE chat_id = ? AND sugerida = ?)""",
+                (categoria_id, chat_id, sugerida),
+            )
+            self._conexao.execute(
+                "DELETE FROM sinais_pendentes WHERE chat_id = ? AND sugerida = ?",
+                (chat_id, sugerida),
+            )
+        return cursor.rowcount
 
     def definir_resumo(self, chat_id: int, categoria: str, resumo: str) -> None:
         self.garantir_categoria(chat_id, categoria)

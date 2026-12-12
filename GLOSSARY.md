@@ -39,7 +39,7 @@ Uma evidência do gosto da Usuária que alimenta o Perfil. Tem força: fraco ou 
 _Avoid_: feedback, dado
 
 **Sinal fraco**:
-Um Sinal que mostra intenção, não aprovação: um item do carrinho que não foi cortado na Faxina.
+Um Sinal que mostra intenção, não aprovação: um item do carrinho que não foi cortado na Faxina. Cortado é o item que a Faxina manda tirar do carrinho (o repetido que não fica, o que não conversa com nada).
 _Avoid_: palpite
 
 **Sinal forte**:
@@ -77,8 +77,12 @@ _Avoid_: sticker, emoji, reação
 ## Carrinho
 
 **Faxina do carrinho**:
-A análise dos prints do carrinho que aponta repetidos, Looks possíveis, o que comprar se for comprar só alguns itens e o total estimado com imposto.
+A análise dos prints do carrinho que aponta repetidos, o que cortar, Looks possíveis, o que comprar se for comprar só alguns itens e o total estimado com imposto.
 _Avoid_: análise, limpeza, revisão
+
+**Leitura de estilo**:
+O texto curto que o bot manda depois da primeira Faxina do carrinho, dizendo o que o carrinho mostra do estilo da Usuária (cores, modelagens, ocasiões), junto do que foi anotado no Perfil.
+_Avoid_: diagnóstico, análise de estilo
 
 **Look**:
 Uma combinação de dois ou mais itens do carrinho que funcionam juntos, com a ocasião em que cabem.

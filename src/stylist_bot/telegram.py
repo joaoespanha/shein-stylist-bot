@@ -70,7 +70,9 @@ class CanalDoTelegram:
 
 def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type-arg]
     async def atender(
-        update: Update, contexto: Contexto, pedir: Callable[[int], Awaitable[str | None]]
+        update: Update,
+        contexto: Contexto,
+        pedir: Callable[[int], Awaitable[str | list[str] | None]],
     ) -> None:
         chat = update.effective_chat
         if chat is None:
@@ -81,7 +83,7 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         except ModeloIndisponivel:
             log.exception("O modelo não respondeu")
             resposta = RESPOSTA_ERRO
-        for parte in _partir(resposta or ""):
+        for parte in partes_da_resposta(resposta):
             await contexto.bot.send_message(chat.id, parte)
 
     async def barrar_nao_liberados(update: Update, contexto: Contexto) -> None:
@@ -212,6 +214,12 @@ async def _digitando(contexto: Contexto, chat_id: int) -> AsyncIterator[None]:
         yield
     finally:
         tarefa.cancel()
+
+
+def partes_da_resposta(resposta: str | list[str] | None) -> list[str]:
+    """Uma resposta pode ter várias mensagens (a Faxina e a Leitura de estilo): saem em ordem."""
+    mensagens = [resposta] if isinstance(resposta, str) else resposta or []
+    return [parte for mensagem in mensagens for parte in _partir(mensagem)]
 
 
 def _partir(texto: str) -> list[str]:
