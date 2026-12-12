@@ -270,8 +270,16 @@ def _itens(numeros: list[int]) -> str:
 
 
 def _estimativa(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal) -> str:
+    """O total com tudo e, se ela cortar, o do que fica. A divisão em pedidos é só do que
+    fica: o que ela vai comprar."""
     estimativa = estimar(leitura.itens, leitura.frete, cotacao.valor, aliquota)
-    linhas = [f"Total estimado: {reais(estimativa.total)}"]
+    mantidos = leitura.mantidos()
+    cortados = [i.numero for i in leitura.itens if i not in mantidos]
+    compra = estimar(mantidos, leitura.frete, cotacao.valor, aliquota)
+    total = f"Total estimado: {reais(estimativa.total)}"
+    if cortados and mantidos:
+        total += f" com tudo, {reais(compra.total)} sem os cortados ({_itens(cortados)})"
+    linhas = [total]
     linhas.append(f"- Itens importados: {reais(estimativa.importados - leitura.frete)}")
     if leitura.frete:
         linhas.append(f"- Frete: {reais(leitura.frete)}")
@@ -293,34 +301,45 @@ def _estimativa(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal) -> str:
         linhas.append(f"Câmbio: PTAX de {cotacao.data:%d/%m}, {reais(cotacao.valor)} por dólar.")
     texto = "\n".join(linhas)
     if estimativa.acima_do_limite:
-        texto += "\n\n" + _divisao(leitura, cotacao, aliquota, estimativa)
+        texto += "\n\n" + _divisao(mantidos, leitura.frete, cotacao, aliquota, estimativa, compra)
     return texto
 
 
-def _divisao(leitura: Leitura, cotacao: Cotacao, aliquota: Decimal, estimativa: Estimativa) -> str:
+def _divisao(
+    mantidos: list[Item],
+    frete: Decimal,
+    cotacao: Cotacao,
+    aliquota: Decimal,
+    estimativa: Estimativa,
+    compra: Estimativa,
+) -> str:
+    """`estimativa` é a do carrinho inteiro; `compra`, a dos itens que ela não corta."""
     limite = estimativa.limite_reais
     aviso = (
         f"Passou do Limite de isenção (US$ {LIMITE_DE_ISENCAO_USD} com frete, uns "
         f"{reais(limite)}), então entra imposto de importação."
     )
-    pedidos = dividir(leitura.itens, leitura.frete, cotacao.valor)
+    if not mantidos:
+        return aviso
+    if not compra.acima_do_limite:
+        return f"{aviso} Sem os cortados, fica abaixo do limite: sem imposto de importação."
+    pedidos = dividir(mantidos, frete, cotacao.valor)
     if len(pedidos) < 2:
         return aviso
     linhas = [aviso, f"Dá pra dividir em {len(pedidos)} pedidos abaixo do limite:"]
     for n, pedido in enumerate(pedidos, start=1):
         valor = soma(pedido)
-        rotulo = "item" if len(pedido) == 1 else "itens"
-        extra = ", sozinho já passa do limite" if valor + leitura.frete > limite else ""
-        linhas.append(
-            f"- Pedido {n}: {rotulo} {_e([i.numero for i in pedido])} ({reais(valor)}{extra})"
-        )
+        extra = ", sozinho já passa do limite" if valor + frete > limite else ""
+        linhas.append(f"- Pedido {n}: {_itens([i.numero for i in pedido])} ({reais(valor)}{extra})")
     # Cada pedido paga o seu frete (o mesmo do carrinho) e o seu ICMS.
-    total_dividido = estimativa.nacionais + sum(
-        (estimar(pedido, leitura.frete, cotacao.valor, aliquota).total for pedido in pedidos),
+    total_dividido = compra.nacionais + sum(
+        (estimar(pedido, frete, cotacao.valor, aliquota).total for pedido in pedidos),
         Decimal(0),
     )
-    frete = f", com {reais(leitura.frete)} de frete em cada pedido" if leitura.frete else ""
-    linhas.append(f"Dividido assim, o total estimado cai para uns {reais(total_dividido)}{frete}.")
+    com_frete = f", com {reais(frete)} de frete em cada pedido" if frete else ""
+    linhas.append(
+        f"Dividido assim, o total estimado cai para uns {reais(total_dividido)}{com_frete}."
+    )
     return "\n".join(linhas)
 
 

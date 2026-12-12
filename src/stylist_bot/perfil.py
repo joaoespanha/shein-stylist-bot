@@ -5,7 +5,7 @@ import difflib
 import logging
 import unicodedata
 from collections import Counter
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
 from stylist_bot.banco import Banco, Forca, Pendencia
@@ -14,7 +14,8 @@ from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
 
 SINAIS_NA_REESCRITA = 30
-"""Quantos Sinais recentes da Categoria a reescrita do Resumo considera."""
+"""Quantos Sinais da Categoria a reescrita do Resumo considera: todos os fortes e, até
+completar, os fracos mais recentes."""
 
 SEMELHANCA_MINIMA = 0.8
 
@@ -101,7 +102,7 @@ async def reescrever_resumo(
     Resumo novo; se a reescrita falhar ou vier vazia, o Resumo antigo fica e devolve None."""
     visao = banco.categoria(chat_id, categoria, imagens=0)
     antigo = visao.resumo if visao else ""
-    sinais = banco.buscar_sinais(chat_id, categoria=categoria, limite=SINAIS_NA_REESCRITA)
+    sinais = banco.sinais_para_o_resumo(chat_id, categoria, SINAIS_NA_REESCRITA)
     linhas = "\n".join(f"- [{s.criado_em}, {s.forca}] {s.motivo}" for s in sinais)
     pedido = (
         f"Categoria: {categoria}\n"
@@ -135,11 +136,17 @@ class CarrinhoNoPerfil:
 async def alimentar_com_o_carrinho(
     banco: Banco, modelo: ModeloDoResumo, chat_id: int, itens: list[Item]
 ) -> CarrinhoNoPerfil:
-    """Os itens que ficaram na Faxina viram Sinais fracos (só texto) e reescrevem os Resumos."""
+    """Os itens que ficaram na Faxina viram Sinais fracos (só texto) e reescrevem os Resumos.
+
+    As perguntas de Categoria de uma Faxina anterior saem: os Sinais delas ficam sem
+    Categoria, e só as perguntas desta Faxina ficam abertas."""
+    banco.descartar_pendencias(chat_id)
     existentes = banco.nomes_das_categorias(chat_id)
-    novas: dict[str, str] = {}
-    """Categorias que esta Faxina criou, pelo nome normalizado: grafias diferentes do mesmo
-    nome deduzido (nenhuma é dela) ficam numa só, sem pergunta."""
+    novas: list[str] = []
+    """Categorias que esta Faxina criou. Nenhuma é dela: um nome parecido com uma delas
+    junta nela, sem pergunta."""
+    perguntas: dict[str, Pendencia] = {}
+    """As perguntas desta Faxina, pelo nome sugerido normalizado: uma por nome."""
     categorias: dict[str, list[int]] = {}
     pendencias: dict[Pendencia, list[int]] = {}
     for item in itens:
@@ -148,17 +155,20 @@ async def alimentar_com_o_carrinho(
         if not nome:
             banco.registrar_sinal(chat_id, None, "fraco", motivo)
             continue
-        if nome not in existentes:
-            if normalizar(nome) in novas:
-                nome = novas[normalizar(nome)]
-            elif (parecida := categoria_parecida(nome, existentes)) is not None:
+        if nome not in existentes and nome not in novas:
+            pergunta = perguntas.get(normalizar(nome))
+            if pergunta is None and (parecida := categoria_parecida(nome, existentes)):
+                pergunta = perguntas[normalizar(nome)] = Pendencia(nome, parecida)
+            if pergunta is not None:
                 # A mesma regra do gosto declarado: nome parecido só junta se ela confirmar.
                 sinal_id = banco.registrar_sinal(chat_id, None, "fraco", motivo)
-                banco.guardar_pendencia(chat_id, sinal_id, nome, parecida)
-                pendencias.setdefault(Pendencia(nome, parecida), []).append(item.numero)
+                banco.guardar_pendencia(chat_id, sinal_id, pergunta.sugerida, pergunta.parecida)
+                pendencias.setdefault(pergunta, []).append(item.numero)
                 continue
+            if (feita := categoria_parecida(nome, novas)) is not None:
+                nome = feita
             else:
-                novas[normalizar(nome)] = nome
+                novas.append(nome)
         banco.registrar_sinal(chat_id, nome, "fraco", motivo)
         categorias.setdefault(nome, []).append(item.numero)
     # Uma reescrita por Categoria, todas ao mesmo tempo: cada uma mexe só no seu Resumo.
@@ -440,6 +450,12 @@ def registrar_ferramentas(
     caixa.registrar(ATUALIZAR_PERFIL_GLOBAL, atualizar_perfil_global)
     caixa.registrar(VER_CATEGORIA, ver_categoria)
     caixa.registrar(BUSCAR_SINAIS, buscar_sinais)
-    # Só existe enquanto há pergunta da Faxina sem resposta: fora disso, é ruído no prompt.
-    if banco.pendencias(chat_id):
-        caixa.registrar(CONFIRMAR_CATEGORIA_DO_CARRINHO, confirmar_categoria_do_carrinho)
+    # Só existe enquanto há pergunta da Faxina sem resposta: fora disso, é ruído no prompt. A
+    # descrição lista as perguntas, que podem já ter saído da janela da conversa.
+    if abertas := banco.pendencias(chat_id):
+        lista = "; ".join(f'"{p.sugerida}" (parecida com "{p.parecida}")' for p in abertas)
+        descricao = f"{CONFIRMAR_CATEGORIA_DO_CARRINHO.descricao} Perguntas abertas: {lista}."
+        caixa.registrar(
+            replace(CONFIRMAR_CATEGORIA_DO_CARRINHO, descricao=descricao),
+            confirmar_categoria_do_carrinho,
+        )

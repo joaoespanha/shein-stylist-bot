@@ -119,6 +119,10 @@ CREATE TABLE IF NOT EXISTS sinais_pendentes (
     sugerida TEXT NOT NULL,
     parecida TEXT NOT NULL
 );
+CREATE TABLE IF NOT EXISTS leituras_iniciais (
+    chat_id INTEGER PRIMARY KEY,
+    enviada_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
 """
 
 
@@ -226,18 +230,23 @@ class Banco:
         ).fetchone()
         return int(quantos)
 
-    def prints_pendentes(self, chat_id: int) -> list[Print]:
+    def prints_pendentes(self, chat_id: int) -> list[tuple[int, Print]]:
+        """Os prints à espera da Faxina, com o id de cada um para descartar só esses."""
         return [
-            Print(media_type=media_type, dados=bytes(dados))
-            for media_type, dados in self._conexao.execute(
-                "SELECT media_type, dados FROM prints_pendentes WHERE chat_id = ? ORDER BY id",
+            (int(id_), Print(media_type=media_type, dados=bytes(dados)))
+            for id_, media_type, dados in self._conexao.execute(
+                "SELECT id, media_type, dados FROM prints_pendentes WHERE chat_id = ? ORDER BY id",
                 (chat_id,),
             )
         ]
 
-    def descartar_prints(self, chat_id: int) -> None:
+    def descartar_prints(self, chat_id: int, ids: list[int]) -> None:
+        """Descarta só os prints que a Faxina leu: um que chegou no meio dela fica esperando."""
         with self._conexao:
-            self._conexao.execute("DELETE FROM prints_pendentes WHERE chat_id = ?", (chat_id,))
+            self._conexao.executemany(
+                "DELETE FROM prints_pendentes WHERE chat_id = ? AND id = ?",
+                [(chat_id, id_) for id_ in ids],
+            )
 
     def definir_no_perfil_global(
         self, chat_id: int, chave: str, valor: str, origem: Origem = "declarado"
@@ -352,6 +361,25 @@ class Banco:
             for forca, motivo, nome, criado_em in self._conexao.execute(consulta, parametros)
         ]
 
+    def sinais_para_o_resumo(self, chat_id: int, categoria: str, limite: int) -> list[Sinal]:
+        """Todos os Sinais fortes da Categoria e, até completar `limite`, os fracos mais
+        recentes; os mais recentes primeiro. Um carrinho grande não empurra os fortes para fora."""
+        consulta = """SELECT s.forca, s.motivo, c.nome, s.criado_em, s.id FROM sinais s
+            JOIN categorias c ON c.id = s.categoria_id
+            WHERE s.chat_id = ? AND c.nome = ? AND s.forca = ? ORDER BY s.id DESC"""
+        fortes = list(self._conexao.execute(consulta, (chat_id, categoria, "forte")))
+        fracos = list(
+            self._conexao.execute(
+                consulta + " LIMIT ?", (chat_id, categoria, "fraco", max(0, limite - len(fortes)))
+            )
+        )
+        return [
+            Sinal(forca=forca, motivo=motivo, categoria=nome, criado_em=criado_em)
+            for forca, motivo, nome, criado_em, _ in sorted(
+                fortes + fracos, key=lambda linha: int(linha[4]), reverse=True
+            )
+        ]
+
     def guardar_pendencia(self, chat_id: int, sinal_id: int, sugerida: str, parecida: str) -> None:
         with self._conexao:
             self._conexao.execute(
@@ -369,6 +397,23 @@ class Banco:
                 (chat_id,),
             )
         ]
+
+    def descartar_pendencias(self, chat_id: int) -> None:
+        """Esquece as perguntas abertas; os Sinais delas ficam sem Categoria."""
+        with self._conexao:
+            self._conexao.execute("DELETE FROM sinais_pendentes WHERE chat_id = ?", (chat_id,))
+
+    def leitura_inicial_enviada(self, chat_id: int) -> bool:
+        linha = self._conexao.execute(
+            "SELECT 1 FROM leituras_iniciais WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        return linha is not None
+
+    def marcar_leitura_inicial_enviada(self, chat_id: int) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                "INSERT OR IGNORE INTO leituras_iniciais (chat_id) VALUES (?)", (chat_id,)
+            )
 
     def resolver_pendencia(self, chat_id: int, sugerida: str, categoria: str) -> int:
         """Põe na `categoria` os Sinais pendentes da `sugerida`; devolve quantos eram."""

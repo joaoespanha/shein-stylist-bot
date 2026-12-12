@@ -1,5 +1,8 @@
 """Faxina do carrinho pelo núcleo do bot: prints acumulados, leitura do modelo e a resposta."""
 
+import asyncio
+from collections.abc import Callable
+from dataclasses import dataclass
 from decimal import Decimal
 from pathlib import Path
 from typing import Any
@@ -14,6 +17,7 @@ from conftest import (
     novo_stylist,
 )
 
+from stylist_bot import faxina
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.stylist import Stylist
 
@@ -244,8 +248,6 @@ def _campos_seguem_o_esquema(valor: Any, esquema: dict[str, Any], caminho: str =
 
 
 def test_o_esquema_pede_ao_modelo_todo_campo_que_a_faxina_le() -> None:
-    from stylist_bot import faxina
-
     roteirizada = leitura(
         [item(1, "Vestido midi", 59.90)], cortar=[{"item": 1, "motivo": "repetido"}]
     )
@@ -253,3 +255,115 @@ def test_o_esquema_pede_ao_modelo_todo_campo_que_a_faxina_le() -> None:
     roteirizada["looks"] = [{"itens": [1], "ocasiao": "praia", "comentario": "c"}]
 
     _campos_seguem_o_esquema(roteirizada, faxina.ESQUEMA)
+
+
+@dataclass
+class ModeloQueCede(ModeloFalso):
+    """Cede a vez no meio de cada chamada, como o Claude de verdade: sem isso, duas Faxinas
+    ao mesmo tempo nunca se cruzam no teste."""
+
+    durante_a_leitura: Callable[[], object] | None = None
+
+    async def responder_em_json(
+        self, system: str, pedido: str, prints: list[Print], esquema: dict[str, object]
+    ) -> str:
+        await asyncio.sleep(0)
+        if self.durante_a_leitura is not None:
+            self.durante_a_leitura()
+        return await super().responder_em_json(system, pedido, prints, esquema)
+
+    async def reescrever_resumo(self, system: str, pedido: str) -> str:
+        await asyncio.sleep(0)
+        return await super().reescrever_resumo(system, pedido)
+
+
+async def test_dois_toques_em_analisar_fazem_uma_faxina_so(caminho_banco: Path) -> None:
+    modelo = ModeloQueCede()
+    stylist = novo_stylist(caminho_banco, modelo)
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2))
+    modelo.leituras = [leitura([item(1, "Saia jeans", 49.90)])] * 2
+
+    primeira, segunda = await asyncio.gather(faxinar(stylist), faxinar(stylist))
+
+    assert len(modelo.chamadas_com_prints) == 1
+    assert "Seu carrinho:" in primeira[0]
+    assert segunda == [faxina.SEM_PRINTS]
+    assert len(stylist.banco.buscar_sinais(CHAT_LIBERADO)) == 1
+
+
+async def test_print_que_chega_durante_a_faxina_espera_a_proxima(caminho_banco: Path) -> None:
+    modelo = ModeloQueCede()
+    stylist = novo_stylist(caminho_banco, modelo)
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.durante_a_leitura = lambda: stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(2))
+    modelo.leituras = [leitura([item(1, "Saia jeans", 49.90)])]
+
+    await faxinar(stylist)
+
+    [chamada] = modelo.chamadas_com_prints
+    assert chamada.prints == [print_do_carrinho(1)]
+    assert [p for _, p in stylist.banco.prints_pendentes(CHAT_LIBERADO)] == [print_do_carrinho(2)]
+
+
+async def test_a_divisao_em_pedidos_deixa_de_fora_os_itens_cortados(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    # Câmbio falso de R$ 5,00: o limite é R$ 250,00.
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [
+        leitura(
+            [
+                item(1, "Vestido longo", 200.00),
+                item(2, "Macaquinho", 150.00),
+                item(3, "Blusa ombro a ombro", 90.00),
+                item(4, "Brinco argola", 40.00),
+            ],
+            cortar=[{"item": 2, "motivo": "repete o vestido"}],
+        )
+    ]
+
+    texto = await faxina_de(stylist)
+
+    # Com tudo: R$ 480 de itens, II de 480 x 0,6 - 100 = 188, base 668 / 0,8 = R$ 835.
+    # Sem o 2: R$ 330, II de 330 x 0,6 - 100 = 98, base 428 / 0,8 = R$ 535.
+    assert "Total estimado: R$ 835,00 com tudo, R$ 535,00 sem os cortados (item 2)" in texto
+    assert "- Pedido 1: itens 1 e 4 (R$ 240,00)" in texto
+    assert "- Pedido 2: item 3 (R$ 90,00)" in texto
+    assert "Pedido 3" not in texto
+    # 240 / 0,8 = 300 e 90 / 0,8 = 112,50.
+    assert "cai para uns R$ 412,50" in texto
+
+
+async def test_sem_os_cortados_o_carrinho_volta_para_baixo_do_limite(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [
+        leitura(
+            [item(1, "Vestido longo", 200.00), item(2, "Macaquinho", 150.00)],
+            cortar=[{"item": 2, "motivo": "repete o vestido"}],
+        )
+    ]
+
+    texto = await faxina_de(stylist)
+
+    # Sem o 2, só R$ 200 de itens: só ICMS, 200 / 0,8 = R$ 250.
+    assert "R$ 250,00 sem os cortados (item 2)" in texto
+    assert "Limite de isenção" in texto
+    assert "Sem os cortados, fica abaixo do limite: sem imposto de importação." in texto
+    assert "Pedido 1" not in texto
+
+
+async def test_carrinho_todo_cortado_nao_mostra_total_sem_os_cortados(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    stylist.guardar_print(CHAT_LIBERADO, print_do_carrinho(1))
+    modelo.leituras = [
+        leitura([item(1, "Vestido longo", 300.00)], cortar=[{"item": 1, "motivo": "caro"}])
+    ]
+
+    texto = await faxina_de(stylist)
+
+    assert "sem os cortados" not in texto.lower()
+    assert "Pedido 1" not in texto

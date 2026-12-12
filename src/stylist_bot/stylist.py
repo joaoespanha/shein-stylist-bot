@@ -140,13 +140,15 @@ class Stylist:
         mensagens a mandar, em ordem: a Faxina e, se houver, a Leitura de estilo."""
         if not self.liberado(chat_id):
             return None
-        prints = self.banco.prints_pendentes(chat_id)
-        if not prints:
-            return [faxina.SEM_PRINTS]
-        # A trava cobre também a reescrita dos Resumos: nenhuma mensagem dela, nem reação,
-        # mexe no Perfil no meio do caminho.
+        # A trava cobre também a leitura dos prints e a reescrita dos Resumos: um segundo
+        # toque em Analisar espera esta Faxina e não acha mais os prints que ela já leu.
         async with self._travas[chat_id]:
-            return await self._faxina(chat_id, prints)
+            pendentes = self.banco.prints_pendentes(chat_id)
+            if not pendentes:
+                return [faxina.SEM_PRINTS]
+            mensagens = await self._faxina(chat_id, [p for _, p in pendentes])
+            self.banco.descartar_prints(chat_id, [id_ for id_, _ in pendentes])
+            return mensagens
 
     async def _faxina(self, chat_id: int, prints: list[Print]) -> list[str]:
         perfil_no_prompt = self.banco.perfil_no_prompt(chat_id)
@@ -159,31 +161,36 @@ class Stylist:
             raise ModeloIndisponivel("leitura do carrinho fora do esquema") from erro
         aliquota = faxina.aliquota_icms(perfil_no_prompt.perfil_global.get("estado"))
         mensagens = [remover_emoji(faxina.escrever(leitura, await self.cambio.dolar(), aliquota))]
-        if mantidos := leitura.mantidos():
-            # A Leitura de estilo completa é só a inicial, quando o Perfil ainda não tem
-            # Categorias; depois, só o que foi gravado.
-            primeira = not perfil_no_prompt.categorias
-            try:
-                no_perfil = await perfil.alimentar_com_o_carrinho(
-                    self.banco, self.modelo, chat_id, mantidos
-                )
-            except Exception:
-                # A Faxina já está pronta: sai sem a Leitura, que contaria algo não gravado.
-                log.exception("O carrinho não alimentou o Perfil")
-            else:
-                texto = faxina.escrever_leitura_de_estilo(
-                    no_perfil, leitura.leitura_de_estilo if primeira else ""
-                )
-                if texto:
-                    mensagens.append(remover_emoji(texto))
+        if leitura.itens:
+            mensagens += await self._depois_da_faxina(chat_id, leitura)
         # Entra na conversa, para ela poder perguntar sobre a Faxina (e responder a pergunta de
         # Categoria) depois. Numa mensagem só, para a conversa não ter duas seguidas da stylist.
         self.banco.guardar_mensagem(
             chat_id, "user", f"[Mandou {len(prints)} print(s) do carrinho e pediu a Faxina]"
         )
         self.banco.guardar_mensagem(chat_id, "assistant", "\n\n".join(mensagens))
-        self.banco.descartar_prints(chat_id)
         return mensagens
+
+    async def _depois_da_faxina(self, chat_id: int, leitura: faxina.Leitura) -> list[str]:
+        """Grava no Perfil os itens que ficaram e escreve a segunda mensagem: a Leitura de
+        estilo, só na primeira Faxina dela, e as linhas do que foi gravado de fato."""
+        no_perfil = perfil.CarrinhoNoPerfil()
+        try:
+            no_perfil = await perfil.alimentar_com_o_carrinho(
+                self.banco, self.modelo, chat_id, leitura.mantidos()
+            )
+        except Exception:
+            # A Faxina já está pronta: sai sem as linhas do que seria gravado.
+            log.exception("O carrinho não alimentou o Perfil")
+        primeira = bool(leitura.leitura_de_estilo) and not self.banco.leitura_inicial_enviada(
+            chat_id
+        )
+        texto = faxina.escrever_leitura_de_estilo(
+            no_perfil, leitura.leitura_de_estilo if primeira else ""
+        )
+        if primeira:
+            self.banco.marcar_leitura_inicial_enviada(chat_id)
+        return [remover_emoji(texto)] if texto else []
 
     def _janela_da_conversa(self, chat_id: int) -> list[Mensagem]:
         janela: list[Mensagem] = [
