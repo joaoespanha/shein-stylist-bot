@@ -176,6 +176,18 @@ CREATE TABLE IF NOT EXISTS coloracoes_em_andamento (
 );
 """
 
+ESQUEMA_DO_ENVIO_SEMANAL = """
+CREATE TABLE IF NOT EXISTS envios_semanais (
+    chat_id INTEGER NOT NULL,
+    semana TEXT NOT NULL,
+    estado TEXT NOT NULL,
+    categoria TEXT,
+    termo TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (chat_id, semana)
+);
+"""
+
 
 @dataclass(frozen=True)
 class Pendencia:
@@ -288,6 +300,7 @@ class Banco:
         self._conexao.executescript(ESQUEMA_DOS_MOODBOARDS)
         self._conexao.executescript(ESQUEMA_DA_COLORACAO)
         self._conexao.executescript(ESQUEMA_DOS_LINKS)
+        self._conexao.executescript(ESQUEMA_DO_ENVIO_SEMANAL)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -897,3 +910,52 @@ class Banco:
                 WHERE moodboard_id = ? AND numero = ?""",
                 (reacao, referencia_id, moodboard_id, numero),
             )
+
+    # Envio semanal
+
+    def envio_semanal_feito(self, chat_id: int, semana: date) -> bool:
+        """Já passou pelo envio dessa semana (enviado, pulado ou falho)."""
+        linha = self._conexao.execute(
+            "SELECT 1 FROM envios_semanais WHERE chat_id = ? AND semana = ?",
+            (chat_id, semana.isoformat()),
+        ).fetchone()
+        return linha is not None
+
+    def registrar_envio_semanal(
+        self,
+        chat_id: int,
+        semana: date,
+        estado: str,
+        categoria: str | None = None,
+        termo: str | None = None,
+    ) -> None:
+        """Grava (ou atualiza) o envio da semana. Com `termo`, a Busca foi feita: conta para o
+        rodízio das Categorias."""
+        with self._conexao:
+            self._conexao.execute(
+                """INSERT OR REPLACE INTO envios_semanais
+                (chat_id, semana, estado, categoria, termo) VALUES (?, ?, ?, ?, ?)""",
+                (chat_id, semana.isoformat(), estado, categoria, termo),
+            )
+
+    def ultimos_envios_semanais(self, chat_id: int) -> dict[str, tuple[date, str]]:
+        """Por Categoria, a semana e o termo da última Busca do Envio semanal."""
+        ultimos: dict[str, tuple[date, str]] = {}
+        for categoria, semana, termo in self._conexao.execute(
+            """SELECT categoria, semana, termo FROM envios_semanais
+            WHERE chat_id = ? AND termo IS NOT NULL ORDER BY semana""",
+            (chat_id,),
+        ):
+            ultimos[categoria] = (date.fromisoformat(semana), termo)
+        return ultimos
+
+    def goods_ids_sugeridos(self, chat_id: int) -> frozenset[str]:
+        """Os goodsIds de todos os Moodboards de Sugestões já guardados para ela."""
+        return frozenset(
+            goods_id
+            for (goods_id,) in self._conexao.execute(
+                """SELECT s.goods_id FROM sugestoes_do_moodboard s
+                JOIN moodboards m ON m.id = s.moodboard_id WHERE m.chat_id = ?""",
+                (chat_id,),
+            )
+        )
