@@ -27,7 +27,8 @@ SYSTEM_DO_RESUMO = """\
 Você mantém o Resumo da Categoria de uma Usuária num bot de moda: um texto curto (no máximo \
 6 linhas) que destila o gosto dela nessa Categoria: o que gosta, o que evita, cores e Tamanho \
 habitual quando houver. Responda só com o novo Resumo, sem introdução e sem emoji. Sinais \
-fortes pesam mais que fracos; o mais recente vence quando houver contradição."""
+fortes pesam mais que fracos; o mais recente vence quando houver contradição. Um Sinal fraco \
+mostra intenção (uma peça que ela quer comprar), nunca rejeição."""
 
 CAMPOS_DO_PERFIL_GLOBAL = ("tamanho habitual", "evita", "cartela", "estado")
 
@@ -199,7 +200,7 @@ def _deduzir_tamanhos(banco: Banco, chat_id: int, itens: list[Item]) -> dict[str
 def _motivo_do_item(item: Item) -> str:
     tamanho = f" ({item.tamanho})" if item.tamanho else ""
     descricao = f": {item.descricao}" if item.descricao else ""
-    return f"Item do carrinho que ficou na Faxina: {item.nome}{tamanho}{descricao}"
+    return f"No carrinho, ela quer comprar (passou pela Faxina): {item.nome}{tamanho}{descricao}"
 
 
 GUARDAR_REFERENCIA = Ferramenta(

@@ -29,11 +29,11 @@ prints se sobrepõem e a mesma linha do carrinho aparece em dois deles, conte um
 nome: curto, em português, até 5 palavras (tipo de peça + detalhe). preco: em reais, o \
 preço que o carrinho cobra (com desconto, se houver). tamanho: o escolhido, ou "" se não \
 aparece. vendedor_nacional: true só se o print indicar que o item sai do Brasil \
-(vendedor nacional, armazém local, envio nacional). tipo_de_peca: no singular, ex.: \
-vestido, calça, sandália. descricao: uma frase curta da peça (cor, estampa, modelagem, \
-tecido). categoria: a Categoria de gosto em que a peça cabe, uma ocasião ("praia") ou um \
-tipo de peça ("vestido de festa"); se uma Categoria que ela já tem serve, use o nome \
-exato dela.
+(vendedor nacional, armazém local, envio nacional). tipo_de_peca: o tipo genérico, no \
+singular, ex.: vestido, calça, sandália (não rasteirinha). descricao: uma frase curta \
+da peça (cor, estampa, modelagem, tecido). categoria: a Categoria de gosto em que a \
+peça cabe, uma ocasião ("praia") ou um tipo de peça ("vestido de festa"); se uma \
+Categoria que ela já tem serve, use o nome exato dela.
 - frete: o frete em reais, se aparecer no print; senão 0.
 - repetidos: grupos de itens iguais ou que cumprem a mesma função, com um comentário \
 curto de qual manter.

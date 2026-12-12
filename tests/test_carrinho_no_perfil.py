@@ -45,13 +45,17 @@ async def test_primeira_faxina_manda_a_leitura_de_estilo_e_os_itens_viram_sinais
         ("fraco", "trabalho"),
         ("fraco", "praia"),
     ]
-    assert "Vestido midi floral (M): midi azul" in sinais[-1].motivo
+    # O motivo diz que é intenção de compra: "ficou na Faxina" o Claude lia como rejeição.
+    assert sinais[-1].motivo == (
+        "No carrinho, ela quer comprar (passou pela Faxina): Vestido midi floral (M): midi azul"
+    )
     assert "rasteirinha dourada de tiras" in sinais[0].motivo
     # Um Resumo reescrito por Categoria, não um por Sinal, e o pedido mostra que são fracos.
     assert len(modelo.chamadas_sem_ferramentas) == 2
     for chamada in modelo.chamadas_sem_ferramentas:
         assert ", fraco]" in chamada.mensagens[0]["content"]
         assert "fortes pesam mais que fracos" in chamada.system
+        assert "Sinal fraco mostra intenção" in chamada.system
     praia = stylist.banco.categoria(CHAT_LIBERADO, "praia")
     assert praia is not None and praia.resumo.startswith("resumo")
     # Sinal do carrinho é só texto: nenhuma Referência nasce dele.
