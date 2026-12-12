@@ -1,4 +1,4 @@
-"""Sugestões: leitura do scraper, dedup de cores, filtro de tamanho e preço e escolha do Claude."""
+"""Sugestões: leitura do scraper, dedup de cores, filtros, corte pela Nota e escolha do Claude."""
 
 import json
 import logging
@@ -32,6 +32,14 @@ ESCOLHIDAS = 4
 """Quantas Sugestões vão no Moodboard (2x2)."""
 BUSCAS_POR_DIA = 8
 """Limite de Buscas por Usuária por dia (piloto #1)."""
+NOTA_MINIMA = Decimal("4.3")
+"""Abaixo disso, com avaliações suficientes, o candidato sai no corte leve."""
+AVALIACOES_MINIMAS = 20
+"""Com menos avaliações que isso, a Nota e o Caimento não dizem muito."""
+CAIMENTO_MINIMO = Decimal("20")
+"""% de compradoras dizendo que veste pequeno (ou grande) para a Sugestão avisar."""
+TETO_DE_AVALIACOES = 1001
+"""A Shein para de contar aqui: 1001 quer dizer 1000+."""
 
 AVISO_GARIMPANDO = "Garimpando na Shein pra você, leva uns 30 segundos..."
 INSTRUCAO_LIMITE = (
@@ -67,6 +75,9 @@ Depois vem uma miniatura de cada candidato, na ordem da lista abaixo.
 Candidatos:
 {candidatos}
 
+Dê preferência às peças bem avaliadas, sem passar por cima do gosto dela. Leve em conta o \
+caimento quando ele aparecer.
+
 Escolha as {escolhidas} peças que mais combinam com o pedido e com o gosto dela. \
 Para cada uma, um motivo curto (uma frase) que fale com ela. Use só goodsId da lista."""
 
@@ -84,6 +95,40 @@ class Produto:
     tamanhos: frozenset[str] | None
     """Tamanhos disponíveis; None quando o scraper não trouxe a lista."""
     esgotado: bool
+    nota: Decimal | None = None
+    """Nota das compradoras na Shein, de 0 a 5; None quando não veio ou não tem avaliações."""
+    avaliacoes: int | None = None
+    """Quantas avaliações a Nota tem; a Shein para em 1001, que quer dizer 1000+."""
+    veste_pequeno: Decimal | None = None
+    """Caimento: % das compradoras que acharam que veste pequeno; None quando não veio."""
+    veste_grande: Decimal | None = None
+    """Caimento: % das compradoras que acharam que veste grande; None quando não veio."""
+
+    def nota_em_texto(self) -> str | None:
+        """Ex.: "nota 4.82 (131 avaliações)"; None sem Nota."""
+        if self.nota is None:
+            return None
+        if self.avaliacoes is None:
+            return f"nota {self.nota}"
+        if self.avaliacoes >= TETO_DE_AVALIACOES:
+            quantas = "1000+ avaliações"
+        elif self.avaliacoes == 1:
+            quantas = "1 avaliação"
+        else:
+            quantas = f"{self.avaliacoes} avaliações"
+        return f"nota {self.nota} ({quantas})"
+
+    def aviso_de_caimento(self) -> str | None:
+        """O que as compradoras relatam do tamanho, se forem avaliações suficientes."""
+        if self.avaliacoes is None or self.avaliacoes < AVALIACOES_MINIMAS:
+            return None
+        pequeno = self.veste_pequeno or Decimal(0)
+        grande = self.veste_grande or Decimal(0)
+        if pequeno >= CAIMENTO_MINIMO and pequeno >= grande:
+            return "veste pequeno, vale pegar um número acima"
+        if grande >= CAIMENTO_MINIMO:
+            return "veste grande, vale pegar um número abaixo"
+        return None
 
     def confirmar_tamanho(self, tamanho: str | None) -> bool:
         """Sem a lista de tamanhos, a Sugestão pede para conferir no link (ADR 0002)."""
@@ -271,6 +316,7 @@ async def _baixar(baixador: Baixador, url: str) -> Imagem | None:
 
 def ler_item(item: Mapping[str, Any]) -> Produto:
     goods_id = str(item["goodsId"])
+    avaliacoes = _avaliacoes(item.get("ratingCount"))
     return Produto(
         goods_id=goods_id,
         relacao=str(item.get("productRelationId") or goods_id),
@@ -280,7 +326,48 @@ def ler_item(item: Mapping[str, Any]) -> Produto:
         imagem=str(item.get("image") or (item.get("images") or [""])[0]),
         tamanhos=_tamanhos(item.get("sizeAttrs")),
         esgotado=bool(item.get("soldOut")) or item.get("inStock") is False,
+        nota=None if avaliacoes == 0 else _nota(item.get("ratingValue")),
+        avaliacoes=avaliacoes,
+        veste_pequeno=_porcentagem(item.get("percentOverallFit"), "small"),
+        veste_grande=_porcentagem(item.get("percentOverallFit"), "large"),
     )
+
+
+def _decimal(valor: object) -> Decimal | None:
+    """Número do scraper (número ou texto, com ou sem %); None se não for um número."""
+    if isinstance(valor, bool) or not isinstance(valor, int | float | str):
+        return None
+    try:
+        numero = Decimal(str(valor).strip().removesuffix("%").strip())
+    except InvalidOperation:
+        return None
+    return numero if numero.is_finite() else None
+
+
+def _nota(valor: object) -> Decimal | None:
+    nota = _decimal(valor)
+    return nota if nota is not None and 0 <= nota <= 5 else None
+
+
+def _porcentagem(caimento: object, chave: str) -> Decimal | None:
+    """Uma das porcentagens de percentOverallFit ({"small": "4%", ...})."""
+    if not isinstance(caimento, Mapping):
+        return None
+    numero = _decimal(caimento.get(chave))
+    return numero if numero is not None and 0 <= numero <= 100 else None
+
+
+def _avaliacoes(valor: object) -> int | None:
+    """Número de avaliações; "57+" vira 57 e "1000+" vira o teto (TETO_DE_AVALIACOES)."""
+    com_mais = isinstance(valor, str) and valor.strip().endswith("+")
+    if com_mais:
+        valor = str(valor).strip().removesuffix("+")
+    numero = _decimal(valor)
+    if numero is None or numero < 0 or numero != numero.to_integral_value():
+        return None
+    if com_mais and numero >= TETO_DE_AVALIACOES - 1:
+        return TETO_DE_AVALIACOES
+    return int(numero)
 
 
 def _preco(item: Mapping[str, Any]) -> Decimal:
@@ -307,8 +394,23 @@ def _tamanhos(atributos: object) -> frozenset[str] | None:
 def candidatos(
     produtos: list[Produto], tamanho: str | None, preco_maximo: Decimal | None
 ) -> list[Produto]:
-    """Filtra antes de deduplicar: se a cor mais barata não serve, outra cor ainda vale."""
-    return deduplicar_cores(filtrar(produtos, tamanho, preco_maximo))
+    """Filtra antes de deduplicar: se a cor mais barata não serve, outra cor ainda vale.
+    O corte pela Nota vem depois do dedup, para contar produtos e não cores."""
+    return cortar_pela_nota(deduplicar_cores(filtrar(produtos, tamanho, preco_maximo)))
+
+
+def cortar_pela_nota(produtos: list[Produto]) -> list[Produto]:
+    """Tira a Nota baixa com avaliações suficientes. Se sobrarem menos que ESCOLHIDAS, não
+    corta nada: um Moodboard incompleto é pior que uma peça com Nota mediana."""
+    bem_avaliados = [
+        p
+        for p in produtos
+        if p.nota is None
+        or p.avaliacoes is None
+        or p.avaliacoes < AVALIACOES_MINIMAS
+        or p.nota >= NOTA_MINIMA
+    ]
+    return bem_avaliados if len(bem_avaliados) >= ESCOLHIDAS else produtos
 
 
 def deduplicar_cores(produtos: list[Produto]) -> list[Produto]:
@@ -349,10 +451,7 @@ async def escolher(
     com_foto = [(p, m) for p, m in baixados if m is not None]
     if not com_foto:
         return []
-    lista = "\n".join(
-        f"{i}. goodsId {p.goods_id}: {p.titulo} (R$ {moodboard.reais(p.preco)})"
-        for i, (p, _) in enumerate(com_foto, start=1)
-    )
+    lista = "\n".join(_linha_do_candidato(i, p) for i, (p, _) in enumerate(com_foto, start=1))
     texto = PEDIDO.format(
         pedido=pedido,
         resumo=resumo or "ainda vazio",
@@ -385,6 +484,16 @@ async def escolher(
     return escolhidas[:ESCOLHIDAS]
 
 
+def _linha_do_candidato(numero: int, produto: Produto) -> str:
+    """Uma linha da lista para o Claude: preço, e Nota e Caimento quando existem."""
+    preco = moodboard.reais(produto.preco)
+    partes = [f"{numero}. goodsId {produto.goods_id}: {produto.titulo} (R$ {preco})"]
+    for parte in (produto.nota_em_texto(), produto.aviso_de_caimento()):
+        if parte:
+            partes.append(parte)
+    return ", ".join(partes)
+
+
 def escrever(escolhas: list[Escolha], tamanho: str | None) -> str:
     linhas = []
     for numero, e in enumerate(escolhas, start=1):
@@ -397,6 +506,9 @@ def escrever(escolhas: list[Escolha], tamanho: str | None) -> str:
                 if tamanho
                 else "\nconfirma o tamanho no link"
             )
+        caimento = e.produto.aviso_de_caimento()
+        if caimento:
+            linha += f"\n{caimento}"
         linha += f"\n{e.produto.url}"
         linhas.append(linha)
     return "\n\n".join(linhas)

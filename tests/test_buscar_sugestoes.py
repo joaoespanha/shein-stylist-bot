@@ -89,7 +89,23 @@ async def test_so_uma_cor_por_produto_vai_para_a_escolha(
     pedido = modelo.chamadas_com_imagens[0].pedido
     relacao_por_id = {i["goodsId"]: i["productRelationId"] for i in itens_do_piloto()}
     relacoes = [relacao_por_id[g] for g in relacao_por_id if f"goodsId {g}:" in pedido]
-    assert len(relacoes) == len(set(relacoes)) == 14
+    # 14 produtos na fixture; o corte pela Nota tira um (556998058).
+    assert len(relacoes) == len(set(relacoes)) == 13
+
+
+async def test_nota_baixa_nao_chega_a_escolha_e_caimento_vai_no_texto(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    stylist = preparar(caminho_banco, modelo)
+    modelo.turnos = [chamar("buscar_sugestoes", **PEDIDO)]
+    modelo.escolhas = [["565270180"]]
+    canal = CanalFalso()
+    await stylist.responder(CHAT_LIBERADO, "vestido", canal)
+    pedido = modelo.chamadas_com_imagens[0].pedido
+    assert "goodsId 556998058:" not in pedido  # 4.12 com 207 avaliações
+    assert "goodsId 578518573:" in pedido  # 4.4 com só 5 avaliações
+    _, texto = canal.moodboards[0]
+    assert texto.split("\n\n")[0].splitlines()[-2] == "veste pequeno, vale pegar um número acima"
 
 
 async def test_lista_das_sugestoes_entra_no_historico(
