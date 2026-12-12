@@ -7,7 +7,7 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Protocol, TypedDict
 
-from stylist_bot import perfil, raio_x, reacoes, sugestoes
+from stylist_bot import meus_gostos, perfil, raio_x, reacoes, sugestoes
 from stylist_bot.banco import Banco, MoodboardEnviado, Papel, Reacao
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
@@ -267,6 +267,12 @@ class Stylist:
                     self.banco, self.modelo, chat_id, moodboard.categoria
                 )
         return toque
+
+    def meus_gostos(self, chat_id: int) -> list[meus_gostos.Gosto] | None:
+        """O /meusgostos: só lê o banco, sem a trava (ver `meus_gostos`)."""
+        if not self.liberado(chat_id):
+            return None
+        return meus_gostos.montar(self.banco, chat_id)
 
     def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
         """Guarda uma foto que veio para a conversa (não para o Raio-X). `envio` junta as fotos

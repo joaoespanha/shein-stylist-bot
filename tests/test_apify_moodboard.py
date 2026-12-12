@@ -80,6 +80,14 @@ def test_moodboard_2x2_com_as_quatro_pecas() -> None:
     assert [max(range(3), key=lambda i: c[i]) for c in cores[:3]] == [0, 1, 2]  # type: ignore[index]
 
 
+def test_moodboard_com_duas_sugestoes_nao_sobra_linha_vazia_e_mantem_o_preco() -> None:
+    precos = [p.preco for p in produtos_do_piloto()[:2]]
+    figura = Image.open(io.BytesIO(montar(precos, [_imagem("red"), _imagem("green")]).dados))
+    assert figura.size == (2 * 405, 552)
+    # A faixa preta do preço segue embaixo de cada peça.
+    assert figura.convert("RGB").getpixel((400, 548)) == (0, 0, 0)
+
+
 def test_moodboard_com_imagem_quebrada_nao_falha() -> None:
     precos = [p.preco for p in produtos_do_piloto()[:4]]
     png = montar(precos, [Imagem("image/jpeg", b"lixo")] * 4)

@@ -69,7 +69,7 @@ O que as compradoras relatam sobre o tamanho de um produto na Shein: veste no ta
 _Avoid_: modelagem, fit
 
 **Moodboard**:
-Uma colagem de imagens de Sugestões ou Referências, com o preço em cada peça.
+Uma colagem de imagens: de Sugestões, com o preço em cada peça, ou das Referências de uma Categoria, no `/meusgostos`.
 _Avoid_: colagem, grade, galeria
 
 **Reação**:
