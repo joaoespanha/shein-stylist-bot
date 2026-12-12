@@ -1,6 +1,7 @@
 """Busca de Sugestões: leitura do scraper, dedup, filtro, corte pela Nota, escolha e limite."""
 
 import json
+from dataclasses import replace
 from datetime import date
 from decimal import Decimal
 from pathlib import Path
@@ -75,6 +76,22 @@ def test_nota_e_avaliacoes_ausentes_ou_fora_do_formato_nao_descartam_o_item() ->
         produto = sugestoes.ler_item(item)
         assert produto.nota is None and produto.avaliacoes is None
         assert produto.goods_id == base["goodsId"]
+
+
+def test_avaliacoes_em_texto_com_mais_viram_numero_e_1000_mais_e_o_teto() -> None:
+    base = itens_do_piloto()[0]
+    mil = sugestoes.ler_item(base | {"ratingValue": 4.6, "ratingCount": "1000+"})
+    assert mil.avaliacoes == sugestoes.TETO_DE_AVALIACOES
+    assert mil.nota_em_texto() == "nota 4.6 (1000+ avaliações)"
+    assert sugestoes.ler_item(base | {"ratingCount": "57+"}).avaliacoes == 57
+    assert sugestoes.ler_item(base | {"ratingCount": " 1000 + "}).avaliacoes == 1001
+
+
+def test_zero_avaliacoes_e_sem_nota() -> None:
+    base = itens_do_piloto()[0]
+    for contagem in (0, "0"):
+        produto = sugestoes.ler_item(base | {"ratingValue": 0, "ratingCount": contagem})
+        assert produto.nota is None and produto.nota_em_texto() is None
 
 
 def test_caimento_vem_do_scraper() -> None:
@@ -159,6 +176,22 @@ def test_corte_que_deixaria_menos_de_4_nao_corta_nada() -> None:
         *ids[1:],
         "407753235",
     ]
+
+
+def com_nota(goods_id: str, nota: str, avaliacoes: int) -> Produto:
+    base = produto_do_piloto("575008614")
+    return replace(
+        base, goods_id=goods_id, relacao=goods_id, nota=Decimal(nota), avaliacoes=avaliacoes
+    )
+
+
+def test_corte_nos_limites_da_nota_e_das_avaliacoes() -> None:
+    no_limite = com_nota("1", "4.3", 20)
+    abaixo = com_nota("2", "4.29", 20)
+    poucas = com_nota("3", "3.0", 19)
+    boas = [com_nota("4", "4.9", 100), com_nota("5", "4.8", 300)]
+    restantes = sugestoes.cortar_pela_nota([no_limite, abaixo, poucas, *boas])
+    assert [p.goods_id for p in restantes] == ["1", "3", "4", "5"]
 
 
 # Escolha das 4 melhores
@@ -416,3 +449,22 @@ def test_texto_avisa_quando_veste_grande() -> None:
     )
     texto = sugestoes.escrever([sugestoes.Escolha(grande, "")], None)
     assert texto.splitlines()[-2:] == ["veste grande, vale pegar um número abaixo", grande.url]
+
+
+def test_aviso_de_caimento_nos_limites() -> None:
+    def caimento(pequeno: str, grande: str, avaliacoes: int) -> Produto:
+        return replace(
+            produto_do_piloto("575008614"),
+            veste_pequeno=Decimal(pequeno),
+            veste_grande=Decimal(grande),
+            avaliacoes=avaliacoes,
+        )
+
+    assert caimento("20", "1", 20).aviso_de_caimento() == (
+        "veste pequeno, vale pegar um número acima"
+    )
+    assert caimento("1", "20", 20).aviso_de_caimento() == (
+        "veste grande, vale pegar um número abaixo"
+    )
+    assert caimento("20", "1", 19).aviso_de_caimento() is None
+    assert caimento("19.9", "19.9", 1001).aviso_de_caimento() is None

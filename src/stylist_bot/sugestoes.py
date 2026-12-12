@@ -96,7 +96,7 @@ class Produto:
     """Tamanhos disponíveis; None quando o scraper não trouxe a lista."""
     esgotado: bool
     nota: Decimal | None = None
-    """Nota das compradoras na Shein, de 0 a 5; None quando não veio."""
+    """Nota das compradoras na Shein, de 0 a 5; None quando não veio ou não tem avaliações."""
     avaliacoes: int | None = None
     """Quantas avaliações a Nota tem; a Shein para em 1001, que quer dizer 1000+."""
     veste_pequeno: Decimal | None = None
@@ -316,6 +316,7 @@ async def _baixar(baixador: Baixador, url: str) -> Imagem | None:
 
 def ler_item(item: Mapping[str, Any]) -> Produto:
     goods_id = str(item["goodsId"])
+    avaliacoes = _avaliacoes(item.get("ratingCount"))
     return Produto(
         goods_id=goods_id,
         relacao=str(item.get("productRelationId") or goods_id),
@@ -325,8 +326,8 @@ def ler_item(item: Mapping[str, Any]) -> Produto:
         imagem=str(item.get("image") or (item.get("images") or [""])[0]),
         tamanhos=_tamanhos(item.get("sizeAttrs")),
         esgotado=bool(item.get("soldOut")) or item.get("inStock") is False,
-        nota=_nota(item.get("ratingValue")),
-        avaliacoes=_avaliacoes(item.get("ratingCount")),
+        nota=None if avaliacoes == 0 else _nota(item.get("ratingValue")),
+        avaliacoes=avaliacoes,
         veste_pequeno=_porcentagem(item.get("percentOverallFit"), "small"),
         veste_grande=_porcentagem(item.get("percentOverallFit"), "large"),
     )
@@ -357,9 +358,15 @@ def _porcentagem(caimento: object, chave: str) -> Decimal | None:
 
 
 def _avaliacoes(valor: object) -> int | None:
+    """Número de avaliações; "57+" vira 57 e "1000+" vira o teto (TETO_DE_AVALIACOES)."""
+    com_mais = isinstance(valor, str) and valor.strip().endswith("+")
+    if com_mais:
+        valor = str(valor).strip().removesuffix("+")
     numero = _decimal(valor)
     if numero is None or numero < 0 or numero != numero.to_integral_value():
         return None
+    if com_mais and numero >= TETO_DE_AVALIACOES - 1:
+        return TETO_DE_AVALIACOES
     return int(numero)
 
 
