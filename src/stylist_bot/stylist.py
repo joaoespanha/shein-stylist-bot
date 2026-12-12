@@ -3,12 +3,12 @@
 import asyncio
 import logging
 from collections import defaultdict
-from collections.abc import Callable
+from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Protocol, TypedDict
 
-from stylist_bot import faxina, perfil, sugestoes
-from stylist_bot.banco import Banco, Papel
+from stylist_bot import faxina, perfil, reacoes, sugestoes
+from stylist_bot.banco import Banco, MoodboardEnviado, Papel, Reacao
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
 from stylist_bot.ferramentas import (
@@ -204,10 +204,69 @@ class Stylist:
             janela.pop(0)
         return janela
 
-    async def responder(self, chat_id: int, texto: str, canal: Canal | None = None) -> str | None:
+    async def responder(
+        self,
+        chat_id: int,
+        texto: str,
+        canal: Canal | None = None,
+        respondendo_a: int | None = None,
+    ) -> str | None:
+        """`respondendo_a` é a mensagem do chat a que ela respondeu: se for de um Moodboard, as
+        Reações em texto valem para ele em vez do último."""
         if not self.liberado(chat_id):
             return None
-        return await self._conversar(chat_id, texto, canal=canal)
+        return await self._conversar(chat_id, texto, canal=canal, respondendo_a=respondendo_a)
+
+    async def reagir(
+        self,
+        chat_id: int,
+        moodboard_id: int,
+        numero: int,
+        reacao: Reacao,
+        confirmar: Callable[[reacoes.Toque], Awaitable[None]] | None = None,
+    ) -> reacoes.Toque | None:
+        """Toque num botão de Reação do Moodboard: vira Sinal forte direto, sem a conversa.
+
+        `confirmar` é chamado assim que o Sinal está gravado, antes da reescrita do Resumo
+        (uma volta do Claude), para o toque não ficar esperando por ela. Devolve None se o
+        Moodboard não é desta Usuária."""
+        if not self.liberado(chat_id):
+            return None
+        # Pega a trava do chat: a reescrita do Resumo não pode cruzar com a de uma conversa ou
+        # Faxina em andamento. Só a casca do Telegram chama isto, nunca algo já dentro da trava.
+        async with self._travas[chat_id]:
+            moodboard = self.banco.moodboard(chat_id, moodboard_id)
+            if moodboard is None:
+                return None
+            try:
+                registrada = reacoes.gravar(self.banco, chat_id, moodboard, numero, reacao)
+            except reacoes.SugestaoInexistente:
+                return reacoes.Toque(
+                    reacoes.PECA_FORA_DO_MOODBOARD, [s.reacao for s in moodboard.sugestoes]
+                )
+            if registrada.nova:
+                # Entra na conversa, para o modelo saber do toque nas mensagens seguintes.
+                palavra = "amei" if reacao == "amei" else "não curti"
+                self.banco.guardar_mensagem(
+                    chat_id,
+                    "user",
+                    f"[Tocou em {palavra} na Sugestão {numero} do Moodboard de "
+                    f"{moodboard.categoria}]",
+                )
+            atualizado = self.banco.moodboard(chat_id, moodboard_id)
+            assert atualizado is not None
+            anotado = "Anotado" if registrada.nova else "Já estava anotado"
+            toque = reacoes.Toque(
+                f"{anotado}: {reacoes.COMO_SE_DIZ[reacao]} a {numero}",
+                [s.reacao for s in atualizado.sugestoes],
+            )
+            if confirmar is not None:
+                await confirmar(toque)
+            if registrada.nova:
+                await perfil.reescrever_resumo(
+                    self.banco, self.modelo, chat_id, moodboard.categoria
+                )
+        return toque
 
     def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
         """Guarda uma foto que veio para a conversa (não para a Faxina). `envio` junta as fotos
@@ -226,11 +285,26 @@ class Stylist:
         return await self._conversar(chat_id, texto, imagens=imagens, canal=canal)
 
     def _montar_caixa(
-        self, chat_id: int, imagens: list[Imagem], system: str, canal: Canal | None
+        self,
+        chat_id: int,
+        imagens: list[Imagem],
+        system: str,
+        canal: Canal | None,
+        respondido: MoodboardEnviado | None,
     ) -> Caixa:
         """Uma Caixa por mensagem: cada executor captura o contexto desta mensagem."""
         caixa = Caixa()
         perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens)
+        # A Reação em texto só faz sentido com um Moodboard que ela já viu: o que respondeu ou
+        # um já enviado. Um Moodboard da Busca desta mesma mensagem ela ainda não viu.
+        if respondido is not None or self.banco.tem_moodboard_enviado(chat_id):
+            reacoes.registrar_ferramenta(
+                caixa,
+                self.banco,
+                self.modelo,
+                chat_id,
+                lambda: respondido or self.banco.ultimo_moodboard(chat_id),
+            )
         # A Busca precisa do canal para avisar que está garimpando e mandar o Moodboard.
         if self.vitrine is not None and self.baixador is not None and canal is not None:
             sugestoes.registrar_ferramenta(
@@ -253,11 +327,14 @@ class Stylist:
         instrucao: str | None = None,
         imagens: list[Imagem] | None = None,
         canal: Canal | None = None,
+        respondendo_a: int | None = None,
     ) -> str:
         """Uma mensagem da Usuária de cada vez por chat: o álbum que responde depois de esperar
         as fotos e uma mensagem nova não se cruzam, nem duas buscas ao mesmo tempo."""
         async with self._travas[chat_id]:
-            return await self._conversar_na_vez(chat_id, texto, instrucao, imagens or [], canal)
+            return await self._conversar_na_vez(
+                chat_id, texto, instrucao, imagens or [], canal, respondendo_a
+            )
 
     async def _conversar_na_vez(
         self,
@@ -266,12 +343,21 @@ class Stylist:
         instrucao: str | None,
         imagens: list[Imagem],
         canal: Canal | None,
+        respondendo_a: int | None = None,
     ) -> str:
+        respondido = (
+            None
+            if respondendo_a is None
+            else self.banco.moodboard_da_mensagem(chat_id, respondendo_a)
+        )
+        if respondido is not None:
+            # O Moodboard antigo pode ter saído da janela da conversa: vai junto com a mensagem.
+            texto = f"{reacoes.cabecalho_da_resposta(respondido)}\n{texto}"
         self.banco.guardar_mensagem(chat_id, "user", texto)
         system = montar_system(self.persona, self.banco.perfil_no_prompt(chat_id))
         if instrucao is not None:
             system = f"{system}\n\n{instrucao}"
-        caixa = self._montar_caixa(chat_id, imagens, system, canal)
+        caixa = self._montar_caixa(chat_id, imagens, system, canal, respondido)
         mensagens = self._janela_da_conversa(chat_id)
         passos: list[Passo] = []
         chamadas_feitas = 0

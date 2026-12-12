@@ -15,6 +15,7 @@ Papel = Literal["user", "assistant"]
 Forca = Literal["fraco", "forte"]
 Origem = Literal["declarado", "carrinho"]
 """De onde veio um valor do Perfil global: ela disse, ou a Faxina deduziu dos prints."""
+Reacao = Literal["amei", "nao_curti"]
 
 LIMITE_DE_SINAIS = 50
 """O máximo de Sinais que uma busca devolve."""
@@ -105,6 +106,35 @@ CREATE TABLE IF NOT EXISTS custos (
 CREATE INDEX IF NOT EXISTS custos_por_dia ON custos (dia);
 """
 
+ESQUEMA_DOS_MOODBOARDS = """
+CREATE TABLE IF NOT EXISTS moodboards (
+    id INTEGER PRIMARY KEY AUTOINCREMENT,
+    chat_id INTEGER NOT NULL,
+    categoria TEXT NOT NULL,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+CREATE INDEX IF NOT EXISTS moodboards_por_chat ON moodboards (chat_id, id);
+CREATE TABLE IF NOT EXISTS sugestoes_do_moodboard (
+    moodboard_id INTEGER NOT NULL REFERENCES moodboards (id),
+    numero INTEGER NOT NULL,
+    goods_id TEXT NOT NULL,
+    titulo TEXT NOT NULL,
+    preco TEXT NOT NULL,
+    url TEXT NOT NULL,
+    media_type TEXT,
+    miniatura BLOB,
+    reacao TEXT CHECK (reacao IN ('amei', 'nao_curti')),
+    referencia_id INTEGER REFERENCES referencias (id),
+    PRIMARY KEY (moodboard_id, numero)
+);
+CREATE TABLE IF NOT EXISTS mensagens_do_moodboard (
+    chat_id INTEGER NOT NULL,
+    mensagem_id INTEGER NOT NULL,
+    moodboard_id INTEGER NOT NULL REFERENCES moodboards (id),
+    PRIMARY KEY (chat_id, mensagem_id)
+);
+"""
+
 
 ESQUEMA_DO_CARRINHO = """
 CREATE TABLE IF NOT EXISTS origens_do_perfil_global (
@@ -179,6 +209,29 @@ class Sinal:
     criado_em: str
 
 
+@dataclass(frozen=True)
+class SugestaoDoMoodboard:
+    """Uma Sugestão como foi no Moodboard, com a Reação que ela já deu (se deu)."""
+
+    goods_id: str
+    titulo: str
+    preco: Decimal
+    url: str
+    miniatura: Imagem | None
+    reacao: Reacao | None = None
+    referencia_id: int | None = None
+    """A Referência que o "amei" criou, para desfazer se ela mudar de ideia."""
+
+
+@dataclass(frozen=True)
+class MoodboardEnviado:
+    id: int
+    categoria: str
+    criado_em: str
+    sugestoes: list[SugestaoDoMoodboard]
+    """Na ordem do Moodboard: a Sugestão 1 é a primeira."""
+
+
 class Banco:
     def __init__(self, caminho: Path) -> None:
         caminho.parent.mkdir(parents=True, exist_ok=True)
@@ -188,6 +241,7 @@ class Banco:
         self._conexao.executescript(ESQUEMA_BUSCAS)
         self._conexao.executescript(ESQUEMA_CUSTOS)
         self._conexao.executescript(ESQUEMA_DO_CARRINHO)
+        self._conexao.executescript(ESQUEMA_DOS_MOODBOARDS)
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -549,3 +603,179 @@ class Banco:
             buscas=sum(1 for s, _ in linhas if s == "apify"),
             chamadas_ao_claude=sum(1 for s, _ in linhas if s == "claude"),
         )
+
+    # Moodboards e Reações
+
+    def guardar_moodboard(
+        self, chat_id: int, categoria: str, sugestoes: list[SugestaoDoMoodboard]
+    ) -> int:
+        """Guarda um Moodboard antes de enviar; devolve o id que vai nos botões de Reação."""
+        with self._conexao:
+            cursor = self._conexao.execute(
+                "INSERT INTO moodboards (chat_id, categoria) VALUES (?, ?)", (chat_id, categoria)
+            )
+            moodboard_id = int(cursor.lastrowid or 0)
+            self._conexao.executemany(
+                """INSERT INTO sugestoes_do_moodboard
+                (moodboard_id, numero, goods_id, titulo, preco, url, media_type, miniatura)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                [
+                    (
+                        moodboard_id,
+                        numero,
+                        s.goods_id,
+                        s.titulo,
+                        str(s.preco),
+                        s.url,
+                        s.miniatura.media_type if s.miniatura else None,
+                        s.miniatura.dados if s.miniatura else None,
+                    )
+                    for numero, s in enumerate(sugestoes, start=1)
+                ],
+            )
+        return moodboard_id
+
+    def moodboard(self, chat_id: int, moodboard_id: int) -> MoodboardEnviado | None:
+        """Só devolve Moodboards desta Usuária."""
+        linha = self._conexao.execute(
+            "SELECT categoria, criado_em FROM moodboards WHERE id = ? AND chat_id = ?",
+            (moodboard_id, chat_id),
+        ).fetchone()
+        if linha is None:
+            return None
+        categoria, criado_em = linha
+        sugestoes = [
+            SugestaoDoMoodboard(
+                goods_id=goods_id,
+                titulo=titulo,
+                preco=Decimal(preco),
+                url=url,
+                miniatura=None if dados is None else Imagem(media_type, bytes(dados)),
+                reacao=reacao,
+                referencia_id=referencia_id,
+            )
+            for goods_id, titulo, preco, url, media_type, dados, reacao, referencia_id in (
+                self._conexao.execute(
+                    """SELECT goods_id, titulo, preco, url, media_type, miniatura, reacao,
+                    referencia_id FROM sugestoes_do_moodboard WHERE moodboard_id = ?
+                    ORDER BY numero""",
+                    (moodboard_id,),
+                )
+            )
+        ]
+        return MoodboardEnviado(moodboard_id, categoria, criado_em, sugestoes)
+
+    def ligar_mensagens_ao_moodboard(
+        self, chat_id: int, moodboard_id: int, mensagens: list[int]
+    ) -> None:
+        """As mensagens do chat que mostram o Moodboard: responder a uma delas aponta para ele."""
+        with self._conexao:
+            self._conexao.executemany(
+                """INSERT OR REPLACE INTO mensagens_do_moodboard
+                (chat_id, mensagem_id, moodboard_id) VALUES (?, ?, ?)""",
+                [(chat_id, mensagem, moodboard_id) for mensagem in mensagens],
+            )
+
+    def moodboard_da_mensagem(self, chat_id: int, mensagem_id: int) -> MoodboardEnviado | None:
+        linha = self._conexao.execute(
+            """SELECT moodboard_id FROM mensagens_do_moodboard
+            WHERE chat_id = ? AND mensagem_id = ?""",
+            (chat_id, mensagem_id),
+        ).fetchone()
+        return None if linha is None else self.moodboard(chat_id, int(linha[0]))
+
+    def _id_do_ultimo_moodboard(self, chat_id: int) -> int | None:
+        """Só conta Moodboard que chegou a ela: um envio que falhou não tem mensagens."""
+        (id_,) = self._conexao.execute(
+            "SELECT max(moodboard_id) FROM mensagens_do_moodboard WHERE chat_id = ?", (chat_id,)
+        ).fetchone()
+        return None if id_ is None else int(id_)
+
+    def ultimo_moodboard(self, chat_id: int) -> MoodboardEnviado | None:
+        id_ = self._id_do_ultimo_moodboard(chat_id)
+        return None if id_ is None else self.moodboard(chat_id, id_)
+
+    def tem_moodboard_enviado(self, chat_id: int) -> bool:
+        """Sem carregar as miniaturas."""
+        return self._id_do_ultimo_moodboard(chat_id) is not None
+
+    def gravar_reacao(
+        self,
+        chat_id: int,
+        moodboard_id: int,
+        numero: int,
+        reacao: Reacao,
+        motivo: str,
+        descricao: str,
+    ) -> None:
+        """Grava uma Reação numa transação só: o Sinal forte, a Reação na Sugestão e a
+        Referência.
+
+        No amei, a Sugestão (e o Sinal) apontam para a Referência da Categoria que já tem a
+        imagem dela, ou para uma nova com `descricao`. No não curti, saem todas as Referências
+        da Categoria com a imagem da Sugestão (venham de outro Moodboard ou de uma foto dela) e
+        a que estava ligada a ela; quem apontava para elas fica sem a Referência."""
+        with self._conexao:
+            linha = self._conexao.execute(
+                """SELECT m.categoria, s.media_type, s.miniatura, s.referencia_id
+                FROM sugestoes_do_moodboard s JOIN moodboards m ON m.id = s.moodboard_id
+                WHERE m.id = ? AND m.chat_id = ? AND s.numero = ?""",
+                (moodboard_id, chat_id, numero),
+            ).fetchone()
+            if linha is None:
+                raise ValueError(f"Sugestão {numero} do Moodboard {moodboard_id} não existe")
+            categoria, media_type, miniatura, ligada = linha
+            # Sem garantir_categoria, que fecharia a transação no meio.
+            self._conexao.execute("INSERT OR IGNORE INTO usuarias (chat_id) VALUES (?)", (chat_id,))
+            self._conexao.execute(
+                "INSERT OR IGNORE INTO categorias (chat_id, nome) VALUES (?, ?)",
+                (chat_id, categoria),
+            )
+            (categoria_id,) = self._conexao.execute(
+                "SELECT id FROM categorias WHERE chat_id = ? AND nome = ?", (chat_id, categoria)
+            ).fetchone()
+            mesma_imagem = (
+                []
+                if miniatura is None
+                else [
+                    int(id_)
+                    for (id_,) in self._conexao.execute(
+                        """SELECT id FROM referencias
+                        WHERE chat_id = ? AND categoria_id = ? AND imagem = ? ORDER BY id""",
+                        (chat_id, categoria_id, miniatura),
+                    )
+                ]
+            )
+            referencia_id: int | None = None
+            if reacao == "amei":
+                referencia_id = ligada if ligada is not None else next(iter(mesma_imagem), None)
+                if referencia_id is None:
+                    cursor = self._conexao.execute(
+                        """INSERT INTO referencias
+                        (chat_id, categoria_id, descricao, media_type, imagem)
+                        VALUES (?, ?, ?, ?, ?)""",
+                        (chat_id, categoria_id, descricao, media_type, miniatura),
+                    )
+                    referencia_id = int(cursor.lastrowid or 0)
+            else:
+                for apagada in {*mesma_imagem, *([ligada] if ligada is not None else [])}:
+                    self._conexao.execute(
+                        "UPDATE sinais SET referencia_id = NULL WHERE referencia_id = ?",
+                        (apagada,),
+                    )
+                    self._conexao.execute(
+                        """UPDATE sugestoes_do_moodboard SET referencia_id = NULL
+                        WHERE referencia_id = ?""",
+                        (apagada,),
+                    )
+                    self._conexao.execute("DELETE FROM referencias WHERE id = ?", (apagada,))
+            self._conexao.execute(
+                """INSERT INTO sinais (chat_id, categoria_id, forca, motivo, referencia_id)
+                VALUES (?, ?, 'forte', ?, ?)""",
+                (chat_id, categoria_id, motivo, referencia_id),
+            )
+            self._conexao.execute(
+                """UPDATE sugestoes_do_moodboard SET reacao = ?, referencia_id = ?
+                WHERE moodboard_id = ? AND numero = ?""",
+                (reacao, referencia_id, moodboard_id, numero),
+            )

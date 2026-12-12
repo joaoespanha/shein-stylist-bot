@@ -16,25 +16,42 @@ def test_a_primeira_mensagem_do_album_decide_o_album_inteiro() -> None:
     assert destino_da_foto(None, "a2", destinos) == "faxina"
 
 
-async def test_canal_manda_aviso_foto_e_lista() -> None:
+async def test_canal_manda_aviso_foto_com_botoes_de_reacao_e_lista() -> None:
+    from types import SimpleNamespace
     from typing import Any
 
     from stylist_bot.imagem import Imagem
     from stylist_bot.telegram import CanalDoTelegram
 
     enviados: list[tuple[str, Any]] = []
+    teclados: list[Any] = []
 
     class BotFalso:
-        async def send_message(self, chat_id: int, texto: str, **_: Any) -> None:
+        async def send_message(self, chat_id: int, texto: str, **_: Any) -> Any:
             enviados.append(("texto", texto))
+            return SimpleNamespace(message_id=len(enviados))
 
-        async def send_photo(self, chat_id: int, foto: bytes) -> None:
+        async def send_photo(self, chat_id: int, foto: bytes, reply_markup: Any = None) -> Any:
             enviados.append(("foto", foto))
+            teclados.append(reply_markup)
+            return SimpleNamespace(message_id=len(enviados))
 
     canal = CanalDoTelegram(BotFalso(), 1)
     await canal.avisar("garimpando")
-    await canal.enviar_moodboard(Imagem("image/png", b"png"), "lista")
+    ids = await canal.enviar_moodboard(Imagem("image/png", b"png"), "lista", 7, 3)
+
     assert enviados == [("texto", "garimpando"), ("foto", b"png"), ("texto", "lista")]
+    assert ids == [2, 3]
+    [teclado] = teclados
+    linhas = [[(b.text, b.callback_data) for b in linha] for linha in teclado.inline_keyboard]
+    assert linhas == [
+        [("❤️ 1", "reacao:7:1:amei"), ("❤️ 2", "reacao:7:2:amei"), ("❤️ 3", "reacao:7:3:amei")],
+        [
+            ("👎 1", "reacao:7:1:nao_curti"),
+            ("👎 2", "reacao:7:2:nao_curti"),
+            ("👎 3", "reacao:7:3:nao_curti"),
+        ],
+    ]
 
 
 def test_resposta_em_varias_mensagens_sai_em_ordem_e_cada_uma_partida_no_limite() -> None:

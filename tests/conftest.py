@@ -164,6 +164,32 @@ class VitrineDaFixture:
         return [sugestoes.ler_item(item) for item in self.itens]
 
 
+@dataclass
+class CanalFalso:
+    """Faz o papel do chat do Telegram na Busca: guarda o aviso e cada Moodboard enviado."""
+
+    avisos: list[str] = field(default_factory=list)
+    moodboards: list[tuple[Imagem, str]] = field(default_factory=list)
+    ids_dos_moodboards: list[int] = field(default_factory=list)
+    """O id de cada Moodboard enviado, o que vai nos botões de Reação."""
+    mensagens: list[list[int]] = field(default_factory=list)
+    """Os ids das mensagens de cada Moodboard (foto e lista), para responder a ele."""
+    _proxima_mensagem: int = 1000
+
+    async def avisar(self, texto: str) -> None:
+        self.avisos.append(texto)
+
+    async def enviar_moodboard(
+        self, moodboard: Imagem, texto: str, moodboard_id: int, pecas: int
+    ) -> list[int]:
+        self.moodboards.append((moodboard, texto))
+        self.ids_dos_moodboards.append(moodboard_id)
+        ids = [self._proxima_mensagem, self._proxima_mensagem + 1]
+        self._proxima_mensagem += 2
+        self.mensagens.append(ids)
+        return ids
+
+
 class BaixadorFalso:
     def __init__(self) -> None:
         self.urls: list[str] = []

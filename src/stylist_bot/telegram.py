@@ -19,8 +19,10 @@ from telegram.ext import (
     filters,
 )
 
+from stylist_bot.banco import Reacao
 from stylist_bot.carrinho import Print
 from stylist_bot.imagem import Imagem
+from stylist_bot.reacoes import Toque
 from stylist_bot.stylist import ModeloIndisponivel, Stylist
 
 LIMITE_TELEGRAM = 4096
@@ -30,6 +32,11 @@ TIPOS_DE_IMAGEM = {"image/jpeg", "image/png", "image/gif", "image/webp"}
 ESPERA_DO_ALBUM = 2.0
 """Segundos para as outras fotos de um álbum chegarem antes de responder a legenda."""
 BOTAO_ANALISAR = InlineKeyboardMarkup([[InlineKeyboardButton("Analisar", callback_data=ANALISAR)]])
+REAGIR = "reacao"
+ROTULOS_DAS_REACOES: dict[Reacao, str] = {"amei": "❤️", "nao_curti": "👎"}
+REACOES: dict[str, Reacao] = {"amei": "amei", "nao_curti": "nao_curti"}
+MOODBOARD_SUMIU = "Não achei esse Moodboard por aqui."
+BOTAO_INVALIDO = "Esse botão não funciona mais."
 
 log = logging.getLogger(__name__)
 
@@ -52,6 +59,22 @@ def destino_da_foto(
     return destino
 
 
+def teclado_de_reacoes(moodboard_id: int, reacoes: list[Reacao | None]) -> InlineKeyboardMarkup:
+    """Uma linha de amei e uma de não curti, um botão por Sugestão; a Reação dada leva um ✓."""
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"{rotulo} {numero}{' ✓' if dada == reacao else ''}",
+                    callback_data=f"{REAGIR}:{moodboard_id}:{numero}:{reacao}",
+                )
+                for numero, dada in enumerate(reacoes, start=1)
+            ]
+            for reacao, rotulo in ROTULOS_DAS_REACOES.items()
+        ]
+    )
+
+
 class CanalDoTelegram:
     """O canal da Busca: o aviso de garimpando e o Moodboard saem direto no chat."""
 
@@ -62,10 +85,21 @@ class CanalDoTelegram:
     async def avisar(self, texto: str) -> None:
         await self._bot.send_message(self._chat_id, texto)
 
-    async def enviar_moodboard(self, moodboard: Imagem, texto: str) -> None:
-        await self._bot.send_photo(self._chat_id, moodboard.dados)
+    async def enviar_moodboard(
+        self, moodboard: Imagem, texto: str, moodboard_id: int, pecas: int
+    ) -> list[int]:
+        foto = await self._bot.send_photo(
+            self._chat_id,
+            moodboard.dados,
+            reply_markup=teclado_de_reacoes(moodboard_id, [None] * pecas),
+        )
+        ids = [foto.message_id]
         for parte in _partir(texto):
-            await self._bot.send_message(self._chat_id, parte, disable_web_page_preview=True)
+            lista = await self._bot.send_message(
+                self._chat_id, parte, disable_web_page_preview=True
+            )
+            ids.append(lista.message_id)
+        return ids
 
 
 def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type-arg]
@@ -102,11 +136,14 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         if mensagem is None or mensagem.text is None:
             return
         texto = mensagem.text
+        # Responder a uma mensagem do Moodboard faz a Reação em texto valer para ele.
+        respondida = mensagem.reply_to_message
+        respondendo_a = respondida.message_id if respondida is not None else None
         await atender(
             update,
             contexto,
             lambda chat_id: stylist.responder(
-                chat_id, texto, CanalDoTelegram(contexto.bot, chat_id)
+                chat_id, texto, CanalDoTelegram(contexto.bot, chat_id), respondendo_a
             ),
         )
 
@@ -190,12 +227,46 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             await toque.edit_message_reply_markup(reply_markup=None)
         await atender(update, contexto, stylist.fazer_faxina)
 
+    async def ao_reagir(update: Update, contexto: Contexto) -> None:
+        """Toque em ❤️ ou 👎 de uma Sugestão: Sinal forte direto, sem passar pela conversa."""
+        toque = update.callback_query
+        chat = update.effective_chat
+        if toque is None:
+            return
+        lido = _ler_botao(toque.data)
+        if chat is None or lido is None:
+            # Todo toque é respondido, senão o botão fica girando.
+            with contextlib.suppress(Exception):
+                await toque.answer(BOTAO_INVALIDO)
+            return
+        moodboard_id, numero, reacao = lido
+        respondido = False
+
+        async def confirmar(feito: Toque) -> None:
+            """Chamado logo que o Sinal está gravado, antes da reescrita do Resumo. Um toque que
+            esperou a trava pode chegar velho demais para o Telegram aceitar a resposta."""
+            nonlocal respondido
+            respondido = True
+            with contextlib.suppress(Exception):
+                await toque.answer(feito.aviso)
+            # Repetir a mesma Reação não muda o teclado, e o Telegram recusa a edição igual.
+            with contextlib.suppress(Exception):
+                await toque.edit_message_reply_markup(
+                    reply_markup=teclado_de_reacoes(moodboard_id, feito.reacoes)
+                )
+
+        feito = await stylist.reagir(chat.id, moodboard_id, numero, reacao, confirmar)
+        if not respondido:
+            with contextlib.suppress(Exception):
+                await toque.answer(feito.aviso if feito is not None else MOODBOARD_SUMIU)
+
     app = Application.builder().token(token).build()
     app.add_handler(TypeHandler(Update, barrar_nao_liberados), group=-1)
     app.add_handler(CommandHandler("start", ao_start))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ao_texto))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, ao_foto))
     app.add_handler(CallbackQueryHandler(ao_analisar, pattern=f"^{ANALISAR}$"))
+    app.add_handler(CallbackQueryHandler(ao_reagir, pattern=f"^{REAGIR}:"))
     return app
 
 
@@ -220,6 +291,17 @@ def partes_da_resposta(resposta: str | list[str] | None) -> list[str]:
     """Uma resposta pode ter várias mensagens (a Faxina e a Leitura de estilo): saem em ordem."""
     mensagens = [resposta] if isinstance(resposta, str) else resposta or []
     return [parte for mensagem in mensagens for parte in _partir(mensagem)]
+
+
+def _ler_botao(dados: str | None) -> tuple[int, int, Reacao] | None:
+    """`reacao:<moodboard>:<número>:<reação>` -> (moodboard, número, reação), ou None."""
+    partes = (dados or "").split(":")
+    if len(partes) != 4 or partes[0] != REAGIR or partes[3] not in REACOES:
+        return None
+    try:
+        return int(partes[1]), int(partes[2]), REACOES[partes[3]]
+    except ValueError:
+        return None
 
 
 def _partir(texto: str) -> list[str]:
