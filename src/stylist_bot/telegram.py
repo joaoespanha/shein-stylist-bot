@@ -1,5 +1,5 @@
-"""Casca do Telegram: long polling, repassando /start, /meusgostos, texto, fotos de gosto e
-prints."""
+"""Casca do Telegram: long polling, repassando /start, /meusgostos, texto, fotos de gosto,
+prints e a coloração (/coloracao, quiz em botões e selfie)."""
 
 import asyncio
 import contextlib
@@ -23,7 +23,7 @@ from telegram.ext import (
     filters,
 )
 
-from stylist_bot import meus_gostos
+from stylist_bot import coloracao, meus_gostos
 from stylist_bot.banco import Reacao
 from stylist_bot.carrinho import Print
 from stylist_bot.imagem import Imagem
@@ -43,23 +43,37 @@ ROTULOS_DAS_REACOES: dict[Reacao, str] = {"amei": "❤️", "nao_curti": "👎"}
 REACOES: dict[str, Reacao] = {"amei": "amei", "nao_curti": "nao_curti"}
 MOODBOARD_SUMIU = "Não achei esse Moodboard por aqui."
 BOTAO_INVALIDO = "Esse botão não funciona mais."
+QUIZ = "cor"
 
 log = logging.getLogger(__name__)
 
 Contexto = ContextTypes.DEFAULT_TYPE
-Destino = Literal["conversa", "carrinho"]
+Destino = Literal["conversa", "carrinho", "selfie", "quiz"]
 
 
 def destino_da_foto(
-    legenda: str | None, album: str | None, destinos_dos_albuns: MutableMapping[str, Destino]
+    legenda: str | None,
+    album: str | None,
+    destinos_dos_albuns: MutableMapping[str, Destino],
+    esperando_selfie: bool = False,
+    quiz_pela_metade: bool = False,
 ) -> Destino:
-    """Foto com legenda vai para a conversa (gosto); sem legenda, é print do carrinho.
+    """Com o quiz da coloração completo, a foto é a selfie, com ou sem legenda. Com o quiz pela
+    metade, a foto (quase sempre a selfie adiantada) fica com o quiz: não é guardada em lugar
+    nenhum. Fora dele, foto com legenda vai para a conversa (gosto); sem legenda, é print do
+    carrinho.
 
     O Telegram põe a legenda só na primeira mensagem de um álbum, então essa primeira decide
     o álbum inteiro, guardado em `destinos_dos_albuns` pelo `media_group_id`."""
     if album is not None and album in destinos_dos_albuns:
         return destinos_dos_albuns[album]
-    destino: Destino = "conversa" if legenda and legenda.strip() else "carrinho"
+    destino: Destino
+    if esperando_selfie:
+        destino = "selfie"
+    elif quiz_pela_metade:
+        destino = "quiz"
+    else:
+        destino = "conversa" if legenda and legenda.strip() else "carrinho"
     if album is not None:
         destinos_dos_albuns[album] = destino
     return destino
@@ -77,6 +91,16 @@ def teclado_de_reacoes(moodboard_id: int, reacoes: list[Reacao | None]) -> Inlin
                 for numero, dada in enumerate(reacoes, start=1)
             ]
             for reacao, rotulo in ROTULOS_DAS_REACOES.items()
+        ]
+    )
+
+
+def teclado_do_quiz(pergunta: coloracao.Pergunta) -> InlineKeyboardMarkup:
+    """Uma opção por linha: os rótulos são compridos demais para lado a lado."""
+    return InlineKeyboardMarkup(
+        [
+            [InlineKeyboardButton(rotulo, callback_data=f"{QUIZ}:{pergunta.chave}:{codigo}")]
+            for codigo, rotulo in pergunta.opcoes
         ]
     )
 
@@ -165,12 +189,41 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             arquivo, media_type = mensagem.document, mensagem.document.mime_type
         else:
             return
-        dados = bytes(await (await arquivo.get_file()).download_as_bytearray())
         album = mensagem.media_group_id
         dados_do_chat = contexto.chat_data if contexto.chat_data is not None else {}
         destinos = dados_do_chat.setdefault("destinos_dos_albuns", {})
         legenda = mensagem.caption
-        if destino_da_foto(legenda, album, destinos) == "conversa":
+        album_ja_visto = album is not None and album in destinos
+        da_vez = stylist.quiz_pela_metade(chat.id)
+        destino = destino_da_foto(
+            legenda, album, destinos, stylist.esperando_selfie(chat.id), da_vez is not None
+        )
+        if destino == "quiz":
+            # A foto nem é baixada: o quiz vem antes da selfie, e ela não pode ficar guardada.
+            if da_vez is not None and not album_ja_visto:
+                await contexto.bot.send_message(
+                    chat.id,
+                    f"{coloracao.TERMINA_O_QUIZ}\n\n{da_vez.texto}",
+                    reply_markup=teclado_do_quiz(da_vez),
+                )
+            return
+        dados = bytes(await (await arquivo.get_file()).download_as_bytearray())
+        if destino == "selfie":
+            # Só a primeira foto de um álbum é a selfie; as outras não vão para lugar nenhum.
+            if album_ja_visto:
+                return
+            selfie = Imagem(media_type=media_type, dados=dados)
+
+            async def analisar(chat_id: int) -> str | None:
+                resultado = await stylist.analisar_selfie(chat_id, selfie)
+                if isinstance(resultado, coloracao.Coloracao):
+                    await contexto.bot.send_photo(chat_id, resultado.cartela.dados)
+                    return resultado.texto
+                return resultado
+
+            await atender(update, contexto, analisar)
+            return
+        if destino == "conversa":
             envio = album or f"mensagem-{mensagem.message_id}"
             stylist.guardar_foto(chat.id, envio, Imagem(media_type=media_type, dados=dados))
             if album is None:
@@ -222,6 +275,37 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             return
         aviso = await contexto.bot.send_message(chat.id, texto, reply_markup=BOTAO_ANALISAR)
         dados_do_chat["aviso_do_album"] = (album, aviso.message_id)
+
+    async def ao_coloracao(update: Update, contexto: Contexto) -> None:
+        chat = update.effective_chat
+        if chat is None:
+            return
+        pergunta = stylist.iniciar_coloracao(chat.id)
+        if pergunta is not None:
+            await contexto.bot.send_message(
+                chat.id, pergunta.texto, reply_markup=teclado_do_quiz(pergunta)
+            )
+
+    async def ao_quiz(update: Update, contexto: Contexto) -> None:
+        """Toque numa opção do quiz: a mesma mensagem vira a próxima pergunta."""
+        toque = update.callback_query
+        chat = update.effective_chat
+        if toque is None or chat is None:
+            return
+        with contextlib.suppress(Exception):
+            await toque.answer()
+        partes = (toque.data or "").split(":", 2)
+        if len(partes) != 3:
+            return
+        proxima = stylist.responder_quiz(chat.id, partes[1], partes[2])
+        if proxima is None:
+            return
+        # Um toque repetido não muda a mensagem, e o Telegram recusa a edição igual.
+        with contextlib.suppress(Exception):
+            if isinstance(proxima, coloracao.Pergunta):
+                await toque.edit_message_text(proxima.texto, reply_markup=teclado_do_quiz(proxima))
+            else:
+                await toque.edit_message_text(proxima, reply_markup=None)
 
     async def ao_analisar(update: Update, contexto: Contexto) -> None:
         toque = update.callback_query
@@ -281,10 +365,12 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
     app.add_handler(TypeHandler(Update, barrar_nao_liberados), group=-1)
     app.add_handler(CommandHandler("start", ao_start))
     app.add_handler(CommandHandler("meusgostos", ao_meus_gostos))
+    app.add_handler(CommandHandler("coloracao", ao_coloracao))
     app.add_handler(MessageHandler(filters.TEXT & ~filters.COMMAND, ao_texto))
     app.add_handler(MessageHandler(filters.PHOTO | filters.Document.IMAGE, ao_foto))
     app.add_handler(CallbackQueryHandler(ao_analisar, pattern=f"^{ANALISAR}$"))
     app.add_handler(CallbackQueryHandler(ao_reagir, pattern=f"^{REAGIR}:"))
+    app.add_handler(CallbackQueryHandler(ao_quiz, pattern=f"^{QUIZ}:"))
     return app
 
 

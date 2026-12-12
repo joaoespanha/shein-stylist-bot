@@ -101,3 +101,12 @@ async def test_conversa_guarda_os_blocos_brutos(tmp_path: Path) -> None:
     modelo, _, _ = claude(tmp_path)
     turno = await modelo.conversar("s", [{"role": "user", "content": "oi"}], [], [], [], True)
     assert turno.bruto == [{"type": "text", "text": "oi"}]
+
+
+async def test_coloracao_registra_custo_como_coloracao(tmp_path: Path) -> None:
+    modelo, _, banco = claude(tmp_path, "{}")
+    await modelo.responder_com_imagens(
+        "s", "pedido", [Imagem("image/jpeg", b"selfie")], {"type": "object"}, uso="coloracao"
+    )
+    linha = banco._conexao.execute("SELECT uso FROM custos").fetchall()
+    assert linha == [("coloracao",)]

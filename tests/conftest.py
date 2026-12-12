@@ -70,11 +70,23 @@ class ModeloFalso:
     escolhas: list[list[str]] = field(default_factory=list)
     """goodsIds que o modelo escolhe, uma lista por Busca (vazia = deixa completar)."""
     chamadas_com_imagens: list[ChamadaComPrints] = field(default_factory=list)
+    coloracoes: list[dict[str, Any] | Exception] = field(default_factory=list)
+    """O que o modelo "lê" em cada selfie; uma Exception é levantada no lugar."""
 
     async def responder_com_imagens(
-        self, system: str, pedido: str, imagens: list[Imagem], esquema: dict[str, object]
+        self,
+        system: str,
+        pedido: str,
+        imagens: list[Imagem],
+        esquema: dict[str, object],
+        uso: str = "escolha",
     ) -> str:
         self.chamadas_com_imagens.append(ChamadaComPrints(system, pedido, list(imagens)))
+        if uso == "coloracao":
+            resposta = self.coloracoes.pop(0)
+            if isinstance(resposta, Exception):
+                raise resposta
+            return json.dumps(resposta)
         ids = self.escolhas.pop(0) if self.escolhas else []
         return json.dumps({"escolhas": [{"goodsId": i, "motivo": f"motivo {i}"} for i in ids]})
 
