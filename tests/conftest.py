@@ -33,7 +33,7 @@ class Chamada:
 _ids = itertools.count(1)
 
 
-def chamar(ferramenta: str, /, texto: str = "", **argumentos: Any) -> Turno:
+def chamar(ferramenta: str, texto: str = "", /, **argumentos: Any) -> Turno:
     """Um Turno roteirizado em que o modelo chama uma ferramenta."""
     id_ = f"chamada-{next(_ids)}"
     chamada = ChamadaDeFerramenta(id=id_, nome=ferramenta, argumentos=argumentos)

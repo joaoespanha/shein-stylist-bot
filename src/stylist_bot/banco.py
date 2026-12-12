@@ -305,13 +305,14 @@ class Banco:
             "SELECT envio FROM imagens_da_conversa WHERE chat_id = ? ORDER BY id DESC LIMIT 1",
             (chat_id,),
         ).fetchone()
-        if linha is None:
-            return []
+        return [] if linha is None else self.imagens_do_envio(chat_id, linha[0])
+
+    def imagens_do_envio(self, chat_id: int, envio: str) -> list[Imagem]:
         return [
             Imagem(media_type=media_type, dados=bytes(dados))
             for media_type, dados in self._conexao.execute(
                 """SELECT media_type, dados FROM imagens_da_conversa
                 WHERE chat_id = ? AND envio = ? ORDER BY id""",
-                (chat_id, linha[0]),
+                (chat_id, envio),
             )
         ]

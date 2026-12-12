@@ -65,7 +65,8 @@ async def test_chamada_alem_do_limite_nao_executa(stylist: Stylist, modelo: Mode
 async def test_foto_com_legenda_vai_para_o_modelo_junto_da_mensagem(
     stylist: Stylist, modelo: ModeloFalso
 ) -> None:
-    await stylist.responder(CHAT_LIBERADO, "meu gosto pra trabalho", imagens=[FOTO], envio="m1")
+    stylist.guardar_foto(CHAT_LIBERADO, "m1", FOTO)
+    await stylist.responder_com_fotos(CHAT_LIBERADO, "meu gosto pra trabalho", "m1")
 
     chamada = modelo.chamadas[-1]
     assert chamada.imagens == [FOTO]

@@ -137,28 +137,24 @@ class Stylist:
             janela.pop(0)
         return janela
 
-    async def responder(
-        self,
-        chat_id: int,
-        texto: str,
-        imagens: list[Imagem] | None = None,
-        envio: str | None = None,
-    ) -> str | None:
-        """Responde a Usuária. Fotos com legenda chegam em `imagens`; `envio` identifica o
-        álbum (ou a mensagem) para a Referência poder levar todas as fotos dele."""
+    async def responder(self, chat_id: int, texto: str) -> str | None:
         if not self.liberado(chat_id):
             return None
-        imagens = imagens or []
-        for imagem in imagens:
-            self.banco.guardar_imagem_da_conversa(chat_id, envio or "", imagem)
-        if imagens:
-            texto = f"[Mandou {len(imagens)} foto(s)] {texto}"
-        return await self._conversar(chat_id, texto, imagens=imagens)
+        return await self._conversar(chat_id, texto)
 
-    def guardar_imagem(self, chat_id: int, envio: str, imagem: Imagem) -> None:
-        """Mais uma foto de um álbum que já foi para a conversa, sem nova resposta."""
+    def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
+        """Guarda uma foto que veio para a conversa (não para a Faxina). `envio` junta as fotos
+        de um mesmo álbum, para uma Referência poder levar todas."""
         if self.liberado(chat_id):
             self.banco.guardar_imagem_da_conversa(chat_id, envio, imagem)
+
+    async def responder_com_fotos(self, chat_id: int, legenda: str, envio: str) -> str | None:
+        """Responde a legenda de um envio de fotos já guardadas com guardar_foto."""
+        if not self.liberado(chat_id):
+            return None
+        imagens = self.banco.imagens_do_envio(chat_id, envio)
+        texto = f"[Mandou {len(imagens)} foto(s)] {legenda}"
+        return await self._conversar(chat_id, texto, imagens=imagens)
 
     def _montar_caixa(self, chat_id: int, imagens: list[Imagem]) -> Caixa:
         """Uma Caixa por mensagem: cada executor captura o contexto desta mensagem."""
