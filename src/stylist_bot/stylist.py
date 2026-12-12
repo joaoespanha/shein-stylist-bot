@@ -2,9 +2,11 @@
 
 import asyncio
 from collections import defaultdict
+from collections.abc import Callable
+from datetime import date
 from typing import Protocol, TypedDict
 
-from stylist_bot import faxina, perfil
+from stylist_bot import faxina, perfil, sugestoes
 from stylist_bot.banco import Banco, Papel
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
@@ -18,6 +20,7 @@ from stylist_bot.ferramentas import (
 )
 from stylist_bot.imagem import Imagem
 from stylist_bot.prompt import montar_system
+from stylist_bot.sugestoes import Baixador, Canal, Vitrine, hoje_no_brasil
 
 JANELA_DA_CONVERSA = 20
 """Quantas mensagens recentes da conversa vão para o modelo."""
@@ -80,6 +83,12 @@ class Modelo(Protocol):
         """Olha os prints e responde um JSON que segue o esquema."""
         ...
 
+    async def responder_com_imagens(
+        self, system: str, pedido: str, imagens: list[Imagem], esquema: dict[str, object]
+    ) -> str:
+        """Olha as imagens (Referências e miniaturas) e responde um JSON no esquema."""
+        ...
+
 
 class Cambio(Protocol):
     async def dolar(self) -> Cotacao: ...
@@ -93,6 +102,9 @@ class Stylist:
         modelo: Modelo,
         persona: str,
         cambio: Cambio,
+        vitrine: Vitrine | None = None,
+        baixador: Baixador | None = None,
+        hoje: Callable[[], date] = hoje_no_brasil,
     ) -> None:
         self.liberados = liberados
         self.banco = banco
@@ -100,6 +112,10 @@ class Stylist:
         self.persona = persona
         self.cambio = cambio
         self._travas: defaultdict[int, asyncio.Lock] = defaultdict(asyncio.Lock)
+        self.vitrine = vitrine
+        """Sem vitrine (sem APIFY_TOKEN), o bot conversa mas não faz Busca."""
+        self.baixador = baixador
+        self.hoje = hoje
 
     def liberado(self, chat_id: int) -> bool:
         """Só chats liberados são Usuárias."""
@@ -157,10 +173,10 @@ class Stylist:
             janela.pop(0)
         return janela
 
-    async def responder(self, chat_id: int, texto: str) -> str | None:
+    async def responder(self, chat_id: int, texto: str, canal: Canal | None = None) -> str | None:
         if not self.liberado(chat_id):
             return None
-        return await self._conversar(chat_id, texto)
+        return await self._conversar(chat_id, texto, canal=canal)
 
     def guardar_foto(self, chat_id: int, envio: str, imagem: Imagem) -> None:
         """Guarda uma foto que veio para a conversa (não para a Faxina). `envio` junta as fotos
@@ -168,18 +184,35 @@ class Stylist:
         if self.liberado(chat_id):
             self.banco.guardar_imagem_da_conversa(chat_id, envio, imagem)
 
-    async def responder_com_fotos(self, chat_id: int, legenda: str, envio: str) -> str | None:
+    async def responder_com_fotos(
+        self, chat_id: int, legenda: str, envio: str, canal: Canal | None = None
+    ) -> str | None:
         """Responde a legenda de um envio de fotos já guardadas com guardar_foto."""
         if not self.liberado(chat_id):
             return None
         imagens = self.banco.imagens_do_envio(chat_id, envio)
         texto = f"[Mandou {len(imagens)} foto(s)] {legenda}"
-        return await self._conversar(chat_id, texto, imagens=imagens)
+        return await self._conversar(chat_id, texto, imagens=imagens, canal=canal)
 
-    def _montar_caixa(self, chat_id: int, imagens: list[Imagem]) -> Caixa:
+    def _montar_caixa(
+        self, chat_id: int, imagens: list[Imagem], system: str, canal: Canal | None
+    ) -> Caixa:
         """Uma Caixa por mensagem: cada executor captura o contexto desta mensagem."""
         caixa = Caixa()
         perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens)
+        # A Busca precisa do canal para avisar que está garimpando e mandar o Moodboard.
+        if self.vitrine is not None and self.baixador is not None and canal is not None:
+            sugestoes.registrar_ferramenta(
+                caixa,
+                self.banco,
+                self.modelo,
+                self.vitrine,
+                self.baixador,
+                canal,
+                chat_id,
+                system,
+                self.hoje,
+            )
         return caixa
 
     async def _conversar(
@@ -188,20 +221,26 @@ class Stylist:
         texto: str,
         instrucao: str | None = None,
         imagens: list[Imagem] | None = None,
+        canal: Canal | None = None,
     ) -> str:
         """Uma mensagem da Usuária de cada vez por chat: o álbum que responde depois de esperar
         as fotos e uma mensagem nova não se cruzam, nem duas buscas ao mesmo tempo."""
         async with self._travas[chat_id]:
-            return await self._conversar_na_vez(chat_id, texto, instrucao, imagens or [])
+            return await self._conversar_na_vez(chat_id, texto, instrucao, imagens or [], canal)
 
     async def _conversar_na_vez(
-        self, chat_id: int, texto: str, instrucao: str | None, imagens: list[Imagem]
+        self,
+        chat_id: int,
+        texto: str,
+        instrucao: str | None,
+        imagens: list[Imagem],
+        canal: Canal | None,
     ) -> str:
         self.banco.guardar_mensagem(chat_id, "user", texto)
         system = montar_system(self.persona, self.banco.perfil_no_prompt(chat_id))
         if instrucao is not None:
             system = f"{system}\n\n{instrucao}"
-        caixa = self._montar_caixa(chat_id, imagens)
+        caixa = self._montar_caixa(chat_id, imagens, system, canal)
         mensagens = self._janela_da_conversa(chat_id)
         passos: list[Passo] = []
         chamadas_feitas = 0

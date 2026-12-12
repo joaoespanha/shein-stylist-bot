@@ -4,7 +4,7 @@ import asyncio
 import contextlib
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
-from typing import Literal
+from typing import Any, Literal
 
 from telegram import Document, InlineKeyboardButton, InlineKeyboardMarkup, PhotoSize, Update
 from telegram.constants import ChatAction
@@ -52,6 +52,22 @@ def destino_da_foto(
     return destino
 
 
+class CanalDoTelegram:
+    """O canal da Busca: o aviso de garimpando e o Moodboard saem direto no chat."""
+
+    def __init__(self, bot: Any, chat_id: int) -> None:
+        self._bot = bot
+        self._chat_id = chat_id
+
+    async def avisar(self, texto: str) -> None:
+        await self._bot.send_message(self._chat_id, texto)
+
+    async def enviar_moodboard(self, moodboard: Imagem, texto: str) -> None:
+        await self._bot.send_photo(self._chat_id, moodboard.dados)
+        for parte in _partir(texto):
+            await self._bot.send_message(self._chat_id, parte, disable_web_page_preview=True)
+
+
 def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type-arg]
     async def atender(
         update: Update, contexto: Contexto, pedir: Callable[[int], Awaitable[str | None]]
@@ -84,7 +100,13 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         if mensagem is None or mensagem.text is None:
             return
         texto = mensagem.text
-        await atender(update, contexto, lambda chat_id: stylist.responder(chat_id, texto))
+        await atender(
+            update,
+            contexto,
+            lambda chat_id: stylist.responder(
+                chat_id, texto, CanalDoTelegram(contexto.bot, chat_id)
+            ),
+        )
 
     async def ao_foto(update: Update, contexto: Contexto) -> None:
         mensagem = update.effective_message
@@ -111,7 +133,9 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
                     await atender(
                         update,
                         contexto,
-                        lambda chat_id: stylist.responder_com_fotos(chat_id, legenda, envio),
+                        lambda chat_id: stylist.responder_com_fotos(
+                            chat_id, legenda, envio, CanalDoTelegram(contexto.bot, chat_id)
+                        ),
                     )
                 return
             # Num álbum, só a primeira mensagem agenda a resposta; legendas de outras fotos do
@@ -130,7 +154,9 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
                 await atender(
                     update,
                     contexto,
-                    lambda chat_id: stylist.responder_com_fotos(chat_id, texto, album),
+                    lambda chat_id: stylist.responder_com_fotos(
+                        chat_id, texto, album, CanalDoTelegram(contexto.bot, chat_id)
+                    ),
                 )
 
             # Não bloqueia: as outras fotos do álbum precisam ser recebidas nesse meio-tempo.

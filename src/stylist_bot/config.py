@@ -16,6 +16,8 @@ class Config:
     chats_liberados: set[int]
     pasta_dados: Path
     cambio_reserva: Decimal
+    apify_token: str | None = None
+    """Sem ele, o bot conversa mas não faz Busca."""
 
     @property
     def caminho_banco(self) -> Path:
@@ -38,6 +40,7 @@ def carregar_config(env: Mapping[str, str]) -> Config:
         },
         pasta_dados=Path(env.get("DATA_DIR", "data")),
         cambio_reserva=_cambio_reserva(env.get("CAMBIO_RESERVA", "")),
+        apify_token=env.get("APIFY_TOKEN", "").strip() or None,
     )
 
 

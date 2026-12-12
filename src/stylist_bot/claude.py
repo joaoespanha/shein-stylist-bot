@@ -2,6 +2,9 @@
 
 import base64
 import logging
+from collections.abc import Callable
+from datetime import date
+from decimal import Decimal
 from typing import Literal, cast
 
 import anthropic
@@ -15,22 +18,50 @@ from anthropic.types.beta import (
     BetaToolParam,
 )
 
+from stylist_bot.banco import Banco
 from stylist_bot.carrinho import Print
 from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
 from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Mensagem, ModeloIndisponivel
+from stylist_bot.sugestoes import hoje_no_brasil
 
 TipoDeImagem = Literal["image/jpeg", "image/png", "image/gif", "image/webp"]
 
 MODELO = "claude-sonnet-5-5"
+PRECOS: dict[str, tuple[Decimal, Decimal]] = {
+    "claude-sonnet-5-5": (Decimal("2"), Decimal("10")),
+}
+"""Dólares por milhão de tokens (entrada, saída), pelo modelo que de fato respondeu."""
 RESPOSTA_RECUSADA = "Essa eu não consigo responder. Me pergunta de outro jeito?"
 
 log = logging.getLogger(__name__)
 
 
 class Claude:
-    def __init__(self, cliente: AsyncAnthropic | None = None) -> None:
+    def __init__(
+        self,
+        cliente: AsyncAnthropic | None = None,
+        banco: Banco | None = None,
+        hoje: Callable[[], date] = hoje_no_brasil,
+    ) -> None:
         self._cliente = cliente or AsyncAnthropic()
+        self._banco = banco
+        self._hoje = hoje
+
+    def _registrar_custo(self, uso: str, resposta: BetaMessage) -> None:
+        """Log de custo por dia: toda chamada ao Claude passa por aqui."""
+        if self._banco is None:
+            return
+        entrada, saida = resposta.usage.input_tokens, resposta.usage.output_tokens
+        precos = PRECOS.get(resposta.model)
+        if precos is None:
+            # Modelo de reserva sem preço na tabela: estima como o principal e avisa.
+            log.warning("Sem preço para o modelo %s; estimado como %s", resposta.model, MODELO)
+            precos = PRECOS[MODELO]
+        dolares = (entrada * precos[0] + saida * precos[1]) / 1_000_000
+        self._banco.registrar_custo(
+            self._hoje(), "claude", uso, dolares, entrada=entrada, saida=saida
+        )
 
     async def conversar(
         self,
@@ -69,6 +100,7 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
+        self._registrar_custo("conversa", resposta)
         if resposta.stop_reason == "refusal":
             log.warning("Recusa do modelo: %s", resposta.stop_details)
             return Turno(RESPOSTA_RECUSADA)
@@ -95,6 +127,7 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
+        self._registrar_custo("resumo", resposta)
         if resposta.stop_reason != "end_turn":
             log.warning("Reescrita do Resumo parou em %s", resposta.stop_reason)
             raise ModeloIndisponivel(f"reescrita do Resumo parou em {resposta.stop_reason}")
@@ -117,6 +150,7 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
+        self._registrar_custo("responder", resposta)
         if resposta.stop_reason == "refusal":
             log.warning("Recusa do modelo: %s", resposta.stop_details)
             return RESPOSTA_RECUSADA
@@ -143,12 +177,40 @@ class Claude:
             )
         except anthropic.APIError as erro:
             raise ModeloIndisponivel from erro
+        self._registrar_custo("faxina", resposta)
         if resposta.stop_reason != "end_turn":
             # Recusa ou corte no meio: o JSON não vem completo.
             log.warning(
                 "Leitura dos prints parou em %s: %s", resposta.stop_reason, resposta.stop_details
             )
             raise ModeloIndisponivel(f"leitura dos prints parou em {resposta.stop_reason}")
+        return _texto(resposta)
+
+    async def responder_com_imagens(
+        self, system: str, pedido: str, imagens: list[Imagem], esquema: dict[str, object]
+    ) -> str:
+        """Escolha das Sugestões: olha Referências e miniaturas e responde no esquema."""
+        conteudo: list[BetaContentBlockParam] = [_bloco_de_imagem(i) for i in imagens]
+        conteudo.append({"type": "text", "text": pedido})
+        try:
+            resposta = await self._cliente.beta.messages.create(
+                model=MODELO,
+                max_tokens=16000,
+                system=system,
+                messages=[{"role": "user", "content": conteudo}],
+                output_config={
+                    "effort": "medium",
+                    "format": {"type": "json_schema", "schema": esquema},
+                },
+                betas=["server-side-fallback-2026-07-01"],
+                fallbacks="default",
+            )
+        except anthropic.APIError as erro:
+            raise ModeloIndisponivel from erro
+        self._registrar_custo("escolha", resposta)
+        if resposta.stop_reason != "end_turn":
+            log.warning("Escolha parou em %s: %s", resposta.stop_reason, resposta.stop_details)
+            raise ModeloIndisponivel(f"escolha das Sugestões parou em {resposta.stop_reason}")
         return _texto(resposta)
 
 
