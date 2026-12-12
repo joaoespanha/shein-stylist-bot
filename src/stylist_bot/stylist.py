@@ -315,6 +315,13 @@ class Stylist:
         respostas = self.banco.coloracao_em_andamento(chat_id, coloracao.MINUTOS_DA_COLORACAO)
         return respostas is not None and coloracao.proxima_pergunta(respostas) is None
 
+    def quiz_pela_metade(self, chat_id: int) -> coloracao.Pergunta | None:
+        """A pergunta da vez, se o quiz está aberto e ainda falta responder."""
+        if not self.liberado(chat_id):
+            return None
+        respostas = self.banco.coloracao_em_andamento(chat_id, coloracao.MINUTOS_DA_COLORACAO)
+        return None if respostas is None else coloracao.proxima_pergunta(respostas)
+
     async def analisar_selfie(
         self, chat_id: int, selfie: Imagem
     ) -> coloracao.Coloracao | str | None:

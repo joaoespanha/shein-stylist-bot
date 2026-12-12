@@ -486,7 +486,13 @@ class Banco:
             )
 
     def coloracao_em_andamento(self, chat_id: int, minutos: int) -> dict[str, str] | None:
-        """As respostas do quiz aberto, se teve movimento há no máximo `minutos`."""
+        """As respostas do quiz aberto, se teve movimento há no máximo `minutos`. Antes, apaga
+        os quizzes abandonados: as respostas não ficam no banco depois que o quiz fecha."""
+        with self._conexao:
+            self._conexao.execute(
+                "DELETE FROM coloracoes_em_andamento WHERE atualizada_em < datetime('now', ?)",
+                (f"-{minutos} minutes",),
+            )
         linha = self._conexao.execute(
             """SELECT respostas FROM coloracoes_em_andamento
             WHERE chat_id = ? AND atualizada_em >= datetime('now', ?)""",

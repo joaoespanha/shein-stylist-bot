@@ -33,7 +33,7 @@ O tamanho que a Usuária costuma usar num tipo de peça ("M em vestido", "40 em 
 _Avoid_: medida, numeração
 
 **Cartela**:
-As 8 a 12 cores que mais valorizam a Usuária, com a estação e as cores que brilham menos perto do rosto, tiradas da coloração: uma selfie e um quiz curto (/coloracao). É brincadeira: nas Sugestões é preferência leve, nunca filtro. A selfie é apagada logo depois; fica só a Cartela, no Perfil global.
+As 8 a 12 cores que mais valorizam a Usuária, com a estação e as cores que brilham menos perto do rosto, tiradas da coloração: uma selfie e um quiz curto (/coloracao). É brincadeira: nas Sugestões é preferência leve, nunca filtro. O bot não guarda a selfie; fica só a Cartela, no Perfil global.
 _Avoid_: paleta
 
 ## Sinais de gosto

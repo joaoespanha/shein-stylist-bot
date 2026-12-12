@@ -48,7 +48,7 @@ QUIZ = "cor"
 log = logging.getLogger(__name__)
 
 Contexto = ContextTypes.DEFAULT_TYPE
-Destino = Literal["conversa", "carrinho", "selfie"]
+Destino = Literal["conversa", "carrinho", "selfie", "quiz"]
 
 
 def destino_da_foto(
@@ -56,9 +56,12 @@ def destino_da_foto(
     album: str | None,
     destinos_dos_albuns: MutableMapping[str, Destino],
     esperando_selfie: bool = False,
+    quiz_pela_metade: bool = False,
 ) -> Destino:
-    """Com o quiz da coloração completo, a foto é a selfie, com ou sem legenda. Fora dele, foto
-    com legenda vai para a conversa (gosto); sem legenda, é print do carrinho.
+    """Com o quiz da coloração completo, a foto é a selfie, com ou sem legenda. Com o quiz pela
+    metade, a foto (quase sempre a selfie adiantada) fica com o quiz: não é guardada em lugar
+    nenhum. Fora dele, foto com legenda vai para a conversa (gosto); sem legenda, é print do
+    carrinho.
 
     O Telegram põe a legenda só na primeira mensagem de um álbum, então essa primeira decide
     o álbum inteiro, guardado em `destinos_dos_albuns` pelo `media_group_id`."""
@@ -67,6 +70,8 @@ def destino_da_foto(
     destino: Destino
     if esperando_selfie:
         destino = "selfie"
+    elif quiz_pela_metade:
+        destino = "quiz"
     else:
         destino = "conversa" if legenda and legenda.strip() else "carrinho"
     if album is not None:
@@ -184,13 +189,25 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             arquivo, media_type = mensagem.document, mensagem.document.mime_type
         else:
             return
-        dados = bytes(await (await arquivo.get_file()).download_as_bytearray())
         album = mensagem.media_group_id
         dados_do_chat = contexto.chat_data if contexto.chat_data is not None else {}
         destinos = dados_do_chat.setdefault("destinos_dos_albuns", {})
         legenda = mensagem.caption
         album_ja_visto = album is not None and album in destinos
-        destino = destino_da_foto(legenda, album, destinos, stylist.esperando_selfie(chat.id))
+        da_vez = stylist.quiz_pela_metade(chat.id)
+        destino = destino_da_foto(
+            legenda, album, destinos, stylist.esperando_selfie(chat.id), da_vez is not None
+        )
+        if destino == "quiz":
+            # A foto nem é baixada: o quiz vem antes da selfie, e ela não pode ficar guardada.
+            if da_vez is not None and not album_ja_visto:
+                await contexto.bot.send_message(
+                    chat.id,
+                    f"{coloracao.TERMINA_O_QUIZ}\n\n{da_vez.texto}",
+                    reply_markup=teclado_do_quiz(da_vez),
+                )
+            return
+        dados = bytes(await (await arquivo.get_file()).download_as_bytearray())
         if destino == "selfie":
             # Só a primeira foto de um álbum é a selfie; as outras não vão para lugar nenhum.
             if album_ja_visto:

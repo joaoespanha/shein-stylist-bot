@@ -53,8 +53,10 @@ PERGUNTAS = (
 
 PEDIR_SELFIE = (
     "Agora me manda uma selfie com luz natural, de frente pra janela, sem filtro e sem "
-    "maquiagem pesada. Eu olho, te devolvo a Cartela e apago a foto logo depois."
+    f"maquiagem pesada (vale pelos próximos {MINUTOS_DA_COLORACAO} min). Eu olho as cores, te "
+    "devolvo a Cartela e não guardo a foto."
 )
+TERMINA_O_QUIZ = "Termina o quiz primeiro, aí você me manda a selfie."
 QUIZ_EXPIRADO = "Esse quiz já fechou. Manda /coloracao pra começar de novo."
 
 
@@ -155,7 +157,7 @@ def ler(bruta: str) -> Leitura | None:
         dados = json.loads(bruta)
         estacao = str(dados["estacao"]).strip()
         cores = _cores(dados["cores"])[:MAXIMO_DE_CORES]
-        evitar = _cores(dados["evitar"])[:MAXIMO_A_EVITAR]
+        evitar = _cores(dados["evitar"], sem_hex_vale=True)[:MAXIMO_A_EVITAR]
         por_que = str(dados.get("por_que") or "").strip()
     except (ValueError, KeyError, TypeError):
         return None
@@ -164,7 +166,9 @@ def ler(bruta: str) -> Leitura | None:
     return Leitura(estacao, por_que, cores, evitar)
 
 
-def _cores(itens: object) -> list[Cor]:
+def _cores(itens: object, sem_hex_vale: bool = False) -> list[Cor]:
+    """As cores com nome. Hex inválido não vira amostra, porque a Cartela em imagem não teria
+    como pintar: a cor some, ou, com `sem_hex_vale`, fica só com o nome (hexa vazio)."""
     if not isinstance(itens, list):
         raise TypeError("cores fora do esquema")
     cores = []
@@ -172,9 +176,10 @@ def _cores(itens: object) -> list[Cor]:
         if not isinstance(item, dict):
             continue
         nome, hexa = str(item.get("nome", "")).strip(), str(item.get("hex", "")).strip()
-        # Hex inválido não vira amostra: a Cartela em imagem não teria como pintar.
         if nome and HEXA.match(hexa):
             cores.append(Cor(nome, hexa.upper()))
+        elif nome and sem_hex_vale:
+            cores.append(Cor(nome, ""))
     return cores
 
 

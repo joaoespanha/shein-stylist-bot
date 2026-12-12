@@ -1,11 +1,13 @@
 """A coloração na casca do Telegram: /coloracao, botões do quiz e a selfie (sem rede)."""
 
 from dataclasses import dataclass, field
+from pathlib import Path
 from types import SimpleNamespace
 from typing import Any
 
+import pytest
 from conftest import CHAT_LIBERADO, ModeloFalso
-from test_coloracao import SELFIE, leitura, responder_o_quiz
+from test_coloracao import SELFIE, arquivos_do_banco, leitura, responder_o_quiz
 from test_telegram_fotos import Foto
 
 from stylist_bot import coloracao, telegram
@@ -78,6 +80,11 @@ def foto(dados: bytes, legenda: str | None = None, album: str | None = None, id_
 
 def botoes(teclado: Any) -> list[str]:
     return [b.callback_data for linha in teclado.inline_keyboard for b in linha]
+
+
+def test_com_o_quiz_pela_metade_a_foto_fica_com_o_quiz_com_ou_sem_legenda() -> None:
+    assert destino_da_foto(None, None, {}, quiz_pela_metade=True) == "quiz"
+    assert destino_da_foto("eu", None, {}, quiz_pela_metade=True) == "quiz"
 
 
 def test_esperando_selfie_a_foto_e_selfie_com_ou_sem_legenda() -> None:
@@ -173,3 +180,23 @@ async def test_sem_quiz_aberto_foto_sem_legenda_continua_print(
 
     assert len(stylist.banco.prints_pendentes(CHAT_LIBERADO)) == 1
     assert modelo.chamadas_com_imagens == []
+
+
+@pytest.mark.parametrize("legenda", [None, "minha selfie"])
+async def test_selfie_antes_de_terminar_o_quiz_nao_fica_guardada_e_volta_a_pergunta(
+    stylist: Stylist, modelo: ModeloFalso, caminho_banco: Path, legenda: str | None
+) -> None:
+    stylist.iniciar_coloracao(CHAT_LIBERADO)
+    contexto = Contexto()
+
+    await handler(stylist, "ao_foto")(foto(SELFIE.dados, legenda), contexto)
+
+    assert modelo.chamadas_com_imagens == []
+    [(texto, teclado)] = contexto.bot.enviadas
+    assert texto.startswith(coloracao.TERMINA_O_QUIZ)
+    assert coloracao.PERGUNTAS[0].texto in texto
+    assert botoes(teclado)[0] == "cor:veias:azuladas"
+    assert contexto.tarefas == []
+    stylist.banco._conexao.commit()
+    for arquivo in arquivos_do_banco(caminho_banco):
+        assert SELFIE.dados not in arquivo.read_bytes(), arquivo.name

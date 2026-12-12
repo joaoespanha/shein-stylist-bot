@@ -33,10 +33,11 @@ Fonte = ImageFont.FreeTypeFont | ImageFont.ImageFont
 class Cor:
     nome: str
     hexa: str
-    """No formato #RRGGBB."""
+    """No formato #RRGGBB; vazio numa cor a evitar sem hex válido, que fica sem amostra."""
 
 
 def desenhar(estacao: str, cores: list[Cor], evitar: list[Cor]) -> Imagem:
+    evitar = [cor for cor in evitar if cor.hexa]
     linhas = math.ceil(len(cores) / COLUNAS)
     altura_das_cores = linhas * (ALTURA_DA_AMOSTRA + ROTULO + MARGEM)
     altura_do_evitar = (60 + AMOSTRA_A_EVITAR[1] + ROTULO) if evitar else 0

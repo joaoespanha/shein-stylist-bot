@@ -80,27 +80,25 @@ def fonte_com_acento_instalada() -> bool:
     return True
 
 
+FORA_DA_FONTE = "\U0010fffd"
+"""Um caractere que nenhuma fonte desenha: vira o quadradinho de letra que falta."""
+
+
 @pytest.mark.skipif(not fonte_com_acento_instalada(), reason="sem fonts-dejavu-core no sistema")
-def test_cartela_usa_a_fonte_com_acento_quando_o_sistema_tem(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
-    com_a_fonte = desenhar("Verão claro", CORES, EVITAR).dados
-    monkeypatch.setattr(cartela, "FONTE_COM_ACENTO", "fonte-que-nao-existe.ttf")
-    sem_a_fonte = desenhar("Verão claro", CORES, EVITAR).dados
+def test_cartela_desenha_o_acento_com_a_fonte_do_sistema() -> None:
+    com_acento = desenhar("Verão claro", CORES, EVITAR).dados
 
-    assert com_a_fonte != sem_a_fonte
+    # Nem tirou o acento, nem desenhou o "ã" como quadradinho.
+    assert com_acento != desenhar("Verao claro", CORES, EVITAR).dados
+    assert com_acento != desenhar(f"Ver{FORA_DA_FONTE}o claro", CORES, EVITAR).dados
 
 
-def test_sem_a_fonte_com_acento_a_cartela_sai_e_o_texto_nao_perde_o_acento(
-    monkeypatch: pytest.MonkeyPatch,
-) -> None:
+def test_sem_a_fonte_com_acento_a_cartela_ainda_sai(monkeypatch: pytest.MonkeyPatch) -> None:
     monkeypatch.setattr(cartela, "FONTE_COM_ACENTO", "fonte-que-nao-existe.ttf")
 
-    com_acento = desenhar("Verão claro", CORES, EVITAR)
-    sem_acento = desenhar("Verao claro", CORES, EVITAR)
+    contagem = cores_na_imagem(desenhar("Verão claro", CORES, EVITAR).dados)
 
-    assert com_acento.media_type == "image/png"
-    assert com_acento.dados != sem_acento.dados
+    assert all(contagem.get(rgb(c.hexa), 0) > 2000 for c in CORES)
 
 
 def responder_o_quiz(stylist: Stylist) -> None:
@@ -139,6 +137,9 @@ def test_quiz_abandonado_expira_em_30_minutos(stylist: Stylist) -> None:
 
     assert not stylist.esperando_selfie(CHAT_LIBERADO)
     assert stylist.responder_quiz(CHAT_LIBERADO, "veias", "azuladas") == coloracao.QUIZ_EXPIRADO
+    # As respostas de um quiz abandonado não ficam no banco.
+    linhas = stylist.banco._conexao.execute("SELECT COUNT(*) FROM coloracoes_em_andamento")
+    assert linhas.fetchone()[0] == 0
 
 
 def test_botao_de_um_quiz_antigo_nao_vale_depois_de_recomecar(stylist: Stylist) -> None:
@@ -219,6 +220,29 @@ async def test_cartela_entra_no_perfil_global_como_texto_curto(
 
 def arquivos_do_banco(caminho_banco: Path) -> list[Path]:
     return [p for p in caminho_banco.parent.iterdir() if p.name.startswith(caminho_banco.name)]
+
+
+async def test_cor_a_evitar_sem_hex_valido_fica_no_texto_e_no_perfil_sem_amostra(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    responder_o_quiz(stylist)
+    evitar = [Cor("preto puro", "preto"), Cor("rosa neon", "#FF3EA5")]
+    modelo.coloracoes = [leitura(evitar=evitar)]
+
+    resultado = await stylist.analisar_selfie(CHAT_LIBERADO, SELFIE)
+
+    assert isinstance(resultado, coloracao.Coloracao)
+    assert "Brilham menos perto do rosto: preto puro, rosa neon." in resultado.texto
+    assert stylist.banco.perfil_global(CHAT_LIBERADO)["cartela"].endswith(
+        "brilham menos perto do rosto: preto puro, rosa neon"
+    )
+    assert cores_na_imagem(resultado.cartela.dados).get(rgb("#FF3EA5"), 0) > 500
+
+
+def test_pedido_da_selfie_nao_promete_apagar_e_diz_quanto_tempo_vale() -> None:
+    assert "apag" not in coloracao.PEDIR_SELFIE
+    assert "não guardo a foto" in coloracao.PEDIR_SELFIE
+    assert f"{coloracao.MINUTOS_DA_COLORACAO} min" in coloracao.PEDIR_SELFIE
 
 
 async def test_selfie_nao_fica_guardada_depois_da_analise(
