@@ -307,14 +307,20 @@ async def _digitando(contexto: Contexto, chat_id: int) -> AsyncIterator[None]:
 
 async def _mandar_gosto(bot: Any, chat_id: int, gosto: meus_gostos.Gosto) -> None:
     """Com Moodboard, o texto vai na legenda da foto; se não couber, a legenda é o nome da
-    Categoria e o texto vem logo depois."""
-    texto, moodboard = gosto.texto, gosto.moodboard
-    if moodboard is not None:
-        cabe = len(texto) <= LIMITE_DA_LEGENDA
-        legenda = texto if cabe else gosto.titulo[:LIMITE_DA_LEGENDA]
-        await _sem_flood(lambda: bot.send_photo(chat_id, moodboard.dados, caption=legenda))
-        if cabe:
-            return
+    Categoria e o texto vem logo depois. O Moodboard é montado aqui, fora do loop do bot, para a
+    primeira Categoria sair logo; se ele não monta ou a foto não vai, o texto vai sozinho."""
+    texto = gosto.texto
+    if gosto.referencias:
+        try:
+            moodboard = await asyncio.to_thread(meus_gostos.moodboard_de, gosto)
+            if moodboard is not None:
+                cabe = len(texto) <= LIMITE_DA_LEGENDA
+                legenda = texto if cabe else gosto.titulo[:LIMITE_DA_LEGENDA]
+                await _sem_flood(lambda: bot.send_photo(chat_id, moodboard.dados, caption=legenda))
+                if cabe:
+                    return
+        except Exception:
+            log.exception("Sem o Moodboard de %r: o texto vai sozinho", gosto.titulo)
     for parte in _partir(texto):
         await _sem_flood(functools.partial(bot.send_message, chat_id, parte))
 

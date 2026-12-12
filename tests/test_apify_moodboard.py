@@ -88,6 +88,35 @@ def test_moodboard_com_duas_sugestoes_nao_sobra_linha_vazia_e_mantem_o_preco() -
     assert figura.convert("RGB").getpixel((400, 548)) == (0, 0, 0)
 
 
+def _faixa(figura: Image.Image, posicao: int) -> bytes:
+    """A faixa do preço embaixo da peça na `posicao` da grade de 2 colunas."""
+    x, y = (posicao % 2) * 405, (posicao // 2) * 552
+    return figura.convert("RGB").crop((x, y + 552 - 44, x + 405, y + 552)).tobytes()
+
+
+def test_moodboard_com_uma_sugestao_e_um_quadro_so_com_o_preco() -> None:
+    precos = [p.preco for p in produtos_do_piloto()[:4]]
+    quatro = Image.open(io.BytesIO(montar(precos, [_imagem("red")] * 4).dados))
+    figura = Image.open(io.BytesIO(montar(precos[:1], [_imagem("red")]).dados))
+    assert figura.size == (405, 552)
+    assert _faixa(figura, 0) == _faixa(quatro, 0)
+
+
+def test_moodboard_com_tres_sugestoes_cada_preco_fica_embaixo_da_sua_peca() -> None:
+    precos = [p.preco for p in produtos_do_piloto()[:4]]
+    cores = ("red", "green", "blue")
+    quatro = Image.open(io.BytesIO(montar(precos, [_imagem(c) for c in (*cores, "red")]).dados))
+    figura = Image.open(io.BytesIO(montar(precos[:3], [_imagem(c) for c in cores]).dados))
+    assert figura.size == (2 * 405, 2 * 552)
+    # Mesmo número e preço, na mesma peça, que no Moodboard de quatro (as Reações usam o número).
+    assert [_faixa(figura, i) for i in range(3)] == [_faixa(quatro, i) for i in range(3)]
+    centros = [(202, 250), (607, 250), (202, 802)]
+    rgb = figura.convert("RGB")
+    assert [max(range(3), key=lambda i: rgb.getpixel(c)[i]) for c in centros] == [0, 1, 2]  # type: ignore[index]
+    # O quarto quadro fica em branco, sem faixa.
+    assert rgb.getpixel((607, 1100)) == (255, 255, 255)
+
+
 def test_moodboard_com_imagem_quebrada_nao_falha() -> None:
     precos = [p.preco for p in produtos_do_piloto()[:4]]
     png = montar(precos, [Imagem("image/jpeg", b"lixo")] * 4)
