@@ -35,6 +35,16 @@ REFERENCIAS_NO_MOODBOARD = 4
 
 
 @dataclass(frozen=True)
+class Recorte:
+    """Uma foto do Moodboard de Referências que é recorte do carrinho: a que a Usuária pode
+    apagar."""
+
+    numero: int
+    """A posição no Moodboard, a partir de 1, como os botões de apagar a citam."""
+    referencia_id: int
+
+
+@dataclass(frozen=True)
 class Gosto:
     """Uma mensagem do /meusgostos: o texto e, se houver, as imagens do Moodboard das
     Referências. O Moodboard só é montado na hora de mandar (`moodboard_de`), porque montar leva
@@ -44,9 +54,7 @@ class Gosto:
     """O que vai de legenda quando o texto não cabe na legenda da foto."""
     texto: str
     referencias: tuple[Imagem, ...] = ()
-    recortes: tuple[tuple[int, int], ...] = ()
-    """(número no Moodboard, id da Referência) de cada foto que é recorte do carrinho: as que
-    a Usuária pode apagar."""
+    recortes: tuple[Recorte, ...] = ()
 
 
 def moodboard_de(gosto: Gosto) -> Imagem | None:
@@ -81,7 +89,7 @@ def da_categoria(banco: Banco, chat_id: int, nome: str) -> Gosto | None:
     com_imagem = [r for r in visao.referencias if r.imagem is not None]
     imagens = tuple(r.imagem for r in com_imagem if r.imagem is not None)
     recortes = tuple(
-        (numero, r.id) for numero, r in enumerate(com_imagem, start=1) if r.do_carrinho
+        Recorte(numero, r.id) for numero, r in enumerate(com_imagem, start=1) if r.do_carrinho
     )
     texto = remover_emoji(f"{nome}\n{visao.resumo or SEM_RESUMO}")
     return Gosto(remover_emoji(nome), texto, imagens, recortes)
@@ -132,7 +140,7 @@ def registrar_ferramenta(caixa: Caixa, banco: Banco, chat_id: int) -> None:
         gosto = None if nome is None else da_categoria(banco, chat_id, nome)
         if visao is None or gosto is None:
             return Resultado(f'Não existe Categoria "{pedida}" no Perfil dela.', erro=True)
-        numeros = {referencia_id: numero for numero, referencia_id in gosto.recortes}
+        numeros = {r.referencia_id: r.numero for r in gosto.recortes}
         recortes = {r.id: r.descricao for r in visao.referencias if r.do_carrinho}
         linhas = "\n".join(
             f"- [{id_}] foto {numeros[id_]} no /meusgostos: {descricao}"
@@ -152,7 +160,9 @@ def registrar_ferramenta(caixa: Caixa, banco: Banco, chat_id: int) -> None:
                 f'"{visao.nome}". Recortes:\n{linhas or "nenhum"}',
                 erro=True,
             )
-        banco.apagar_recorte_do_carrinho(chat_id, referencia_id)
+        if banco.apagar_recorte_do_carrinho(chat_id, referencia_id) is None:
+            # Um toque em "apagar" no /meusgostos chegou antes.
+            return Resultado(f'Essa foto já tinha saído de "{visao.nome}".')
         return Resultado(
             f'Apagada a foto de "{visao.nome}": {recortes[referencia_id]}. O Sinal do item '
             "continua no gosto dela."

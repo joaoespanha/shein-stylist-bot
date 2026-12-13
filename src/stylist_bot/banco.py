@@ -226,8 +226,8 @@ class PerfilNoPrompt:
 class Referencia:
     descricao: str
     imagem: Imagem | None
-    id: int = 0
-    do_carrinho: bool = False
+    id: int
+    do_carrinho: bool
     """Recorte do carrinho: só Sinal fraco aponta para ela. A Usuária pode apagá-la."""
 
 
@@ -689,6 +689,7 @@ class Banco:
         return VisaoDaCategoria(nome=nome, resumo=resumo, referencias=referencias)
 
     def tem_recorte_do_carrinho(self, chat_id: int) -> bool:
+        """Se a Usuária tem algo para apagar na conversa: fora disso, a ferramenta não entra."""
         linha = self._conexao.execute(
             f"SELECT 1 FROM referencias r WHERE r.chat_id = ? AND {_DO_CARRINHO} LIMIT 1",
             (chat_id,),

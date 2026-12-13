@@ -112,8 +112,10 @@ def teclado_de_recortes(gosto: meus_gostos.Gosto) -> InlineKeyboardMarkup | None
     return InlineKeyboardMarkup(
         [
             [
-                InlineKeyboardButton(f"apagar {numero}", callback_data=f"{APAGAR}:{referencia_id}")
-                for numero, referencia_id in gosto.recortes
+                InlineKeyboardButton(
+                    f"apagar {r.numero}", callback_data=f"{APAGAR}:{r.referencia_id}"
+                )
+                for r in gosto.recortes
             ]
         ]
     )

@@ -11,7 +11,7 @@ from test_telegram_reacoes import Contexto, ToqueFalso, handler, rotulos, tocar
 
 from stylist_bot import meus_gostos, moodboard, telegram
 from stylist_bot.imagem import Imagem
-from stylist_bot.meus_gostos import APAGADA, JA_SAIU
+from stylist_bot.meus_gostos import APAGADA, JA_SAIU, Recorte
 from stylist_bot.stylist import Stylist
 
 APAGAR_RECORTE = "apagar_recorte_do_carrinho"
@@ -48,7 +48,7 @@ def test_meusgostos_aponta_quais_fotos_do_moodboard_sao_recortes_do_carrinho(
 
     # A amada vem primeiro (Sinal forte); depois os recortes, o mais recente antes.
     assert len(praia.referencias) == 3
-    assert praia.recortes == ((2, vestido), (3, saia))
+    assert praia.recortes == (Recorte(2, vestido), Recorte(3, saia))
 
 
 @dataclass
@@ -113,7 +113,7 @@ async def test_toque_em_apagar_tira_a_foto_e_refaz_o_moodboard_e_o_sinal_fica(
 
     assert toque.avisos == [APAGADA]
     [(png, legenda, teclado)] = toque.fotos
-    # A grade refeita: a amada e a saia, e só a saia com botão.
+    # O Moodboard refeito: a amada e a saia, e só a saia com botão.
     assert abrir(Imagem("image/png", png)).size == (2 * moodboard.LARGURA, moodboard.ALTURA)
     assert legenda == "praia\nVermelho e azul."
     assert rotulos(teclado) == [["apagar 2"]]
