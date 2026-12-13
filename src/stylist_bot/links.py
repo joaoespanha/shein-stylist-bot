@@ -12,7 +12,7 @@ import httpx
 
 from stylist_bot.banco import Banco, ProdutoDoLink, ProdutoLido
 from stylist_bot.perfil import AbrirLink
-from stylist_bot.sugestoes import BUSCAS_POR_DIA, Baixador, _baixar
+from stylist_bot.sugestoes import Baixador, _baixar, contar_busca
 
 log = logging.getLogger(__name__)
 
@@ -163,12 +163,10 @@ def abridor(
             return NAO_E_LINK
         lido = banco.produto_lido(id_)
         if lido is None:
-            dia = hoje()
-            if banco.buscas_no_dia(chat_id, dia) >= BUSCAS_POR_DIA:
-                return SEM_BUSCAS
             # Como na Busca: conta sem await no meio e antes do scraper, que cobra mesmo se
             # falhar.
-            banco.registrar_busca(chat_id, dia, f"link {id_}")
+            if not contar_busca(banco, chat_id, hoje(), f"link {id_}"):
+                return SEM_BUSCAS
             try:
                 lido = await catalogo.detalhar(id_)
             except Exception:
