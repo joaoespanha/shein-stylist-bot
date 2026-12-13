@@ -378,9 +378,13 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
         )
 
     async def desligar_o_envio_semanal(app: Application) -> None:  # type: ignore[type-arg]
+        """Cancela o agendador e espera ele terminar, antes de o bot fechar a conexão: um envio
+        no meio sai pela trava e a semana já está gravada."""
         agendador = app.bot_data.pop(AGENDADOR, None)
         if agendador is not None:
             agendador.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await agendador
 
     app = (
         Application.builder()

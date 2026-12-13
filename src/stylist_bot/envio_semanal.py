@@ -209,7 +209,7 @@ async def enviar(
             system,
             PedidoDeBusca(categoria, proposta.tipo_de_peca, proposta.pedido, proposta.termo),
             abertura=proposta.abertura,
-            excluir=banco.goods_ids_sugeridos(chat_id),
+            excluir=banco.ja_sugeridos(chat_id),
         )
     except Exception:
         log.exception("Envio semanal falhou na Busca (chat %s)", chat_id)

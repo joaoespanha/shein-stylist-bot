@@ -11,7 +11,7 @@ from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from stylist_bot import moodboard
-from stylist_bot.banco import Banco, SugestaoDoMoodboard
+from stylist_bot.banco import Banco, JaSugeridos, SugestaoDoMoodboard
 from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
 from stylist_bot.perfil import chave_do_tamanho_habitual
@@ -303,11 +303,11 @@ async def garimpar(
     pedido: PedidoDeBusca,
     aviso: str | None = None,
     abertura: str | None = None,
-    excluir: frozenset[str] = frozenset(),
+    excluir: JaSugeridos | None = None,
 ) -> Garimpo:
     """O miolo da Busca, já contada: scraper, filtros, escolha do Claude e o Moodboard com os
     botões de Reação. `aviso` sai antes do scraper; `abertura`, só se houver peças, logo antes do
-    Moodboard. `excluir` tira os produtos com esses goodsIds (e as outras cores deles).
+    Moodboard. `excluir` tira os produtos já sugeridos, em qualquer cor.
 
     Não pega a trava do chat nem grava na conversa: quem chama já está sob a trava."""
     # Sem Tamanho habitual para o tipo de peça: busca sem filtro e pede para conferir.
@@ -335,7 +335,12 @@ async def garimpar(
         pedido.categoria,
         [
             SugestaoDoMoodboard(
-                e.produto.goods_id, e.produto.titulo, e.produto.preco, e.produto.url, e.miniatura
+                e.produto.goods_id,
+                e.produto.titulo,
+                e.produto.preco,
+                e.produto.url,
+                e.miniatura,
+                relacao=e.produto.relacao,
             )
             for e in escolhidas
         ],
@@ -449,14 +454,19 @@ def candidatos(
     produtos: list[Produto],
     tamanho: str | None,
     preco_maximo: Decimal | None,
-    excluir: frozenset[str] = frozenset(),
+    excluir: JaSugeridos | None = None,
 ) -> list[Produto]:
     """Filtra antes de deduplicar: se a cor mais barata não serve, outra cor ainda vale.
     O corte pela Nota vem depois do dedup, para contar produtos e não cores.
 
-    `excluir` tira os produtos já sugeridos: o goodsId e as outras cores do mesmo produto."""
-    ja_sugeridos = {p.relacao for p in produtos if p.goods_id in excluir}
-    novos = [p for p in produtos if p.goods_id not in excluir and p.relacao not in ja_sugeridos]
+    `excluir` tira os produtos já sugeridos, em qualquer cor: pelo goodsId e pela relação
+    guardada. Para as Sugestões de antes de guardar a relação, vale a relação do goodsId antigo
+    quando ele volta na Busca."""
+    excluir = excluir or JaSugeridos()
+    relacoes = excluir.relacoes | {p.relacao for p in produtos if p.goods_id in excluir.goods_ids}
+    novos = [
+        p for p in produtos if p.goods_id not in excluir.goods_ids and p.relacao not in relacoes
+    ]
     return cortar_pela_nota(deduplicar_cores(filtrar(novos, tamanho, preco_maximo)))
 
 

@@ -1,6 +1,7 @@
 """Envio semanal: o Moodboard de sexta, sem ela pedir, com a fixture do piloto e sem crédito."""
 
 import asyncio
+import sqlite3
 from datetime import UTC, date, datetime, timedelta
 from decimal import Decimal
 from pathlib import Path
@@ -16,11 +17,11 @@ from conftest import (
     CanalFalso,
     ModeloFalso,
     VitrineDaFixture,
+    itens_do_piloto,
     novo_stylist,
 )
 
 from stylist_bot import envio_semanal, sugestoes
-from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import ModeloIndisponivel, Stylist
 from stylist_bot.sugestoes import Produto
 
@@ -315,24 +316,24 @@ def test_a_proxima_sexta_as_19h_vem_sempre_depois_de_agora(
     assert envio_semanal.proxima_sexta(agora) == proxima
 
 
-class CanalQueFalha(CanalFalso):
-    async def enviar_moodboard(
-        self, moodboard: Imagem, texto: str, moodboard_id: int, pecas: int
-    ) -> list[int]:
-        raise RuntimeError("Telegram recusou")
-
-
 async def test_o_envio_da_semana_passa_por_todas_as_usuarias_mesmo_se_uma_falha(
     caminho_banco: Path, modelo: ModeloFalso
 ) -> None:
     stylist = com_categorias(caminho_banco, modelo, "praia")
     stylist.banco.definir_resumo(OUTRO_CHAT_LIBERADO, "trabalho", "gosta de alfaiataria")
-    modelo.termos = [termo(), termo()]
-    canais = {CHAT_LIBERADO: CanalQueFalha(), OUTRO_CHAT_LIBERADO: CanalFalso()}
+    modelo.termos = [termo()]
+    canal = CanalFalso()
 
-    await stylist.envio_semanal_de_todas(canais.__getitem__, SEXTA)
+    def canal_de(chat_id: int) -> CanalFalso:
+        # Falha fora da Busca (que tem o próprio tratamento): o laço é que segura o erro.
+        if chat_id == CHAT_LIBERADO:
+            raise RuntimeError("chat sumiu do Telegram")
+        return canal
 
-    assert len(canais[OUTRO_CHAT_LIBERADO].moodboards) == 1
+    await stylist.envio_semanal_de_todas(canal_de, SEXTA)
+
+    assert len(canal.moodboards) == 1
+    assert stylist.banco.buscas_no_dia(OUTRO_CHAT_LIBERADO, HOJE) == 1
 
 
 class Tempo:
@@ -405,3 +406,89 @@ async def test_erro_no_envio_nao_derruba_o_agendador() -> None:
         await envio_semanal.rodar(tempo.relogio, tempo.dormir, enviar_semana)
 
     assert semanas == [SEXTA, SEXTA_SEGUINTE]
+
+
+def so_outras_cores(itens: list[dict[str, Any]], vistos: set[str]) -> list[dict[str, Any]]:
+    """Os itens da fixture, mas os já vistos voltam como outra cor: goodsId novo, mesma relação."""
+    return [
+        item | {"goodsId": f"{item['goodsId']}9"} if str(item["goodsId"]) in vistos else item
+        for item in itens
+    ]
+
+
+async def test_outra_cor_de_peca_ja_sugerida_nao_volta_mesmo_sem_a_cor_antiga_na_busca(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    vitrine = VitrineDaFixture()
+    stylist = com_categorias(caminho_banco, modelo, "praia", vitrine=vitrine)
+    modelo.termos = [termo(), termo()]
+    canal = CanalFalso()
+    await stylist.envio_semanal(CHAT_LIBERADO, canal, SEXTA)
+    primeiro = stylist.banco.moodboard(CHAT_LIBERADO, canal.ids_dos_moodboards[0])
+    assert primeiro is not None
+    vistos = {s.goods_id for s in primeiro.sugestoes}
+    relacoes_vistas = {
+        i["productRelationId"] for i in itens_do_piloto() if str(i["goodsId"]) in vistos
+    }
+    vitrine.itens = so_outras_cores(itens_do_piloto(), vistos)
+    relacao_de = {str(i["goodsId"]): i["productRelationId"] for i in vitrine.itens}
+
+    await stylist.envio_semanal(CHAT_LIBERADO, canal, SEXTA_SEGUINTE)
+
+    segundo = stylist.banco.moodboard(CHAT_LIBERADO, canal.ids_dos_moodboards[1])
+    assert segundo is not None and segundo.sugestoes
+    assert not {relacao_de[s.goods_id] for s in segundo.sugestoes} & relacoes_vistas
+
+
+async def test_banco_de_antes_da_relacao_abre_e_segue_sem_repetir_pelo_goods_id(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    ja_visto = str(itens_do_piloto()[0]["goodsId"])
+    antigo = sqlite3.connect(caminho_banco)
+    antigo.executescript(
+        """CREATE TABLE moodboards (id INTEGER PRIMARY KEY AUTOINCREMENT, chat_id INTEGER NOT NULL,
+        categoria TEXT NOT NULL, criado_em TEXT NOT NULL DEFAULT (datetime('now')));
+        CREATE TABLE sugestoes_do_moodboard (moodboard_id INTEGER NOT NULL, numero INTEGER NOT NULL,
+        goods_id TEXT NOT NULL, titulo TEXT NOT NULL, preco TEXT NOT NULL, url TEXT NOT NULL,
+        media_type TEXT, miniatura BLOB, reacao TEXT, referencia_id INTEGER,
+        PRIMARY KEY (moodboard_id, numero));"""
+    )
+    antigo.execute(f"INSERT INTO moodboards (chat_id, categoria) VALUES ({CHAT_LIBERADO}, 'praia')")
+    antigo.execute(
+        "INSERT INTO sugestoes_do_moodboard (moodboard_id, numero, goods_id, titulo, preco, url) "
+        "VALUES (1, 1, ?, 'vestido', '99.90', 'https://br.shein.com/x')",
+        (ja_visto,),
+    )
+    antigo.commit()
+    antigo.close()
+    stylist = com_categorias(caminho_banco, modelo, "praia")
+    modelo.termos = [termo()]
+    modelo.escolhas = [[ja_visto]]
+    canal = CanalFalso()
+
+    await stylist.envio_semanal(CHAT_LIBERADO, canal, SEXTA)
+
+    novo = stylist.banco.moodboard(CHAT_LIBERADO, canal.ids_dos_moodboards[0])
+    assert novo is not None and len(novo.sugestoes) == 4
+    assert ja_visto not in {s.goods_id for s in novo.sugestoes}
+
+
+async def test_envio_semanal_espera_a_conversa_em_andamento_no_chat(
+    caminho_banco: Path, modelo: ModeloFalso
+) -> None:
+    vitrine = VitrineDaFixture()
+    stylist = com_categorias(caminho_banco, modelo, "praia", vitrine=vitrine)
+    modelo.termos = [termo()]
+    canal = CanalFalso()
+
+    trava = stylist._travas[CHAT_LIBERADO]
+    await trava.acquire()  # uma conversa, Raio-X ou Reação em andamento
+    envio = asyncio.create_task(stylist.envio_semanal(CHAT_LIBERADO, canal, SEXTA))
+    for _ in range(20):
+        await asyncio.sleep(0)
+
+    assert not envio.done()
+    assert vitrine.buscas == [] and canal.avisos == [] and modelo.chamadas_com_imagens == []
+    trava.release()
+    assert await envio == envio_semanal.ENVIADO
+    assert len(canal.moodboards) == 1
