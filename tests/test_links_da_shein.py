@@ -10,7 +10,7 @@ from conftest import (
     CatalogoFalso,
     ModeloFalso,
     chamar,
-    itens_do_piloto,
+    item_do_detalhe,
     novo_stylist,
 )
 
@@ -34,6 +34,14 @@ from stylist_bot.sugestoes import BUSCAS_POR_DIA
         ("https://m.shein.com/br/Vestido-Midi-p-12345678.html", "12345678"),
         ("olha esse https://br.shein.com/Blazer-p-998877-cat-1727.html amei", "998877"),
         ("https://br.shein.com/Kit-p-3-Pecas-Conjunto-p-575008614.html", "575008614"),
+        # Formato do link copiado do app/navegador (João, 13/12/2026), com o rastreio trocado.
+        (
+            "https://br.shein.com/ResortEase-Loose-Fit-Men-s-Solid-Color-Button-Up-Short-Sleeve-"
+            "Casual-Shirt-Holiday-p-22143644.html?imgRatio=3-4&detailBusinessFrom=0-1_22143644%7C"
+            "0-2&src_identifier=on%3DCATEGORY_RECOMMEND_COMPONENT%60cn%3DX%60ps%3D2_1_4"
+            "&src_module=all&mallCode=1&pageListType=4",
+            "22143644",
+        ),
         # Link de compartilhar do app: o id vem num parâmetro.
         (
             "https://api-shein.shein.com/h5/sharejump/appsharejump?lan=pt&share_type=goods"
@@ -84,12 +92,16 @@ def test_acha_o_link_da_shein_no_texto(texto: str, esperado: str | None) -> None
     assert links.link_da_shein(texto) == esperado
 
 
-LINK = "https://br.shein.com/Women-Midi-Dresses-p-575008614.html?src_identifier=fc%3DAll"
-URL_DO_PRODUTO = "https://br.shein.com/Women-Midi-Dresses-p-575008614.html"
-TITULO = "Vestido Feminino Midi Florido Amarração com Laço de Frente com Alça"
+URL_DO_PRODUTO = (
+    "https://br.shein.com/ResortEase-Loose-Fit-Men-s-Solid-Color-Button-Up-Short-Sleeve-Casual-"
+    "Shirt-Holiday-p-22143644.html"
+)
+LINK = URL_DO_PRODUTO
+"""O produto da execução real do actor (fixture detalhe-22143644.json), sem rastreio."""
+TITULO = "ResortEase Loose Fit Men's Solid Color Button-Up Short Sleeve Casual Shirt, Holiday"
 FOTO = (
-    "https://img.ltwebstatic.com/v4/j/spmp/2026/11/17/3c/"
-    "17949254558bac3c1b143a0eeb195609045c2590e2_thumbnail_405x552.jpg"
+    "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/"
+    "fc6523b2443d0fad76dba8fe4257162b95f41deae0e80c6d18942c3f939ebb8f_thumbnail_405x552.jpg"
 )
 
 
@@ -132,7 +144,7 @@ async def test_link_da_shein_vira_referencia_com_imagem_e_descricao(
     resposta = await stylist.responder(CHAT_LIBERADO, f"{LINK} meu gosto pra festa")
 
     assert resposta == "guardei esse vestido"
-    assert catalogo.pedidos == ["575008614"]
+    assert catalogo.pedidos == ["22143644"]
     foto = Imagem("image/jpeg", FOTO.encode())
     visao = stylist.banco.categoria(CHAT_LIBERADO, "festa")
     assert visao is not None and visao.resumo == "vestidos midi florais"
@@ -239,7 +251,7 @@ async def test_mesmo_link_de_novo_nao_duplica_nem_chama_o_scraper(
     modelo.turnos = [chamar_com_link(URL_DO_PRODUTO)]
     await stylist.responder(CHAT_LIBERADO, "valeu")
 
-    assert catalogo.pedidos == ["575008614"]
+    assert catalogo.pedidos == ["22143644"]
     visao = stylist.banco.categoria(CHAT_LIBERADO, "festa")
     assert visao is not None and len(visao.referencias) == 1
     assert len(stylist.banco.buscar_sinais(CHAT_LIBERADO)) == 1
@@ -254,7 +266,7 @@ async def test_link_ja_aberto_vale_para_outra_categoria_sem_chamar_o_scraper(
     modelo.turnos = [chamar_com_link(LINK, "casamento"), chamar_com_link(LINK, "casamento")]
     await stylist.responder(CHAT_LIBERADO, "e pra casamento também")
 
-    assert catalogo.pedidos == ["575008614"]
+    assert catalogo.pedidos == ["22143644"]
     casamento = stylist.banco.categoria(CHAT_LIBERADO, "casamento")
     assert casamento is not None
     [referencia] = casamento.referencias
@@ -314,8 +326,7 @@ async def test_categoria_parecida_pergunta_antes_de_abrir_o_link(
 async def test_produto_esgotado_com_foto_vira_referencia_e_avisa(
     caminho_banco: Path, modelo: ModeloFalso
 ) -> None:
-    [primeiro, *_] = itens_do_piloto()
-    catalogo = CatalogoFalso([{**primeiro, "soldOut": True, "inStock": False}])
+    catalogo = CatalogoFalso([{**item_do_detalhe(), "soldOut": True, "inStock": False}])
     stylist = novo_stylist(caminho_banco, modelo, catalogo=catalogo)
     modelo.turnos = [chamar_com_link(LINK)]
 
@@ -352,7 +363,7 @@ async def test_link_curto_segue_os_redirecionamentos_ate_o_id_sem_abrir_a_pagina
         pedidos,
     )
 
-    assert await seguidor.seguir(CURTO) == "575008614"
+    assert await seguidor.seguir(CURTO) == "22143644"
     # Para no primeiro endereço com o id: a página do produto (com o anti-bot) não é pedida.
     assert pedidos == [CURTO, "https://onelink.shein.com/9/abcd"]
 
@@ -360,11 +371,11 @@ async def test_link_curto_segue_os_redirecionamentos_ate_o_id_sem_abrir_a_pagina
 async def test_link_curto_que_cai_na_verificacao_da_shein_ainda_da_o_id() -> None:
     desafio = (
         "/risk/challenge?captcha_type=903&redirection="
-        "https%3A%2F%2Fbr.shein.com%2FWomen-Midi-Dresses-p-575008614.html"
+        "https%3A%2F%2Fbr.shein.com%2FCamisa-p-22143644.html"
     )
     seguidor = _seguidor({CURTO: _para(desafio)}, [])
 
-    assert await seguidor.seguir(CURTO) == "575008614"
+    assert await seguidor.seguir(CURTO) == "22143644"
 
 
 async def test_link_curto_sem_destino_ou_com_erro_nao_da_id() -> None:
@@ -396,13 +407,13 @@ async def test_link_curto_do_app_vira_referencia(
     caminho_banco: Path, modelo: ModeloFalso, catalogo: CatalogoFalso
 ) -> None:
     stylist = novo_stylist(
-        caminho_banco, modelo, catalogo=catalogo, seguidor=SeguidorFalso({CURTO: "575008614"})
+        caminho_banco, modelo, catalogo=catalogo, seguidor=SeguidorFalso({CURTO: "22143644"})
     )
     modelo.turnos = [chamar_com_link(CURTO)]
 
     await stylist.responder(CHAT_LIBERADO, f"{CURTO} meu gosto pra festa")
 
-    assert catalogo.pedidos == ["575008614"]
+    assert catalogo.pedidos == ["22143644"]
     visao = stylist.banco.categoria(CHAT_LIBERADO, "festa")
     assert visao is not None and len(visao.referencias) == 1
 
@@ -450,7 +461,7 @@ async def test_redirecionamento_para_pagina_da_shein_sem_id_nao_abre_a_pagina() 
 
 async def test_so_link_curto_e_pedido_e_endereco_invalido_nao_quebra() -> None:
     pedidos: list[str] = []
-    assert await _seguidor({}, pedidos).seguir(URL_DO_PRODUTO.replace("-p-575008614", "")) is None
+    assert await _seguidor({}, pedidos).seguir(URL_DO_PRODUTO.replace("-p-22143644", "")) is None
     assert pedidos == []
     quebrado = _seguidor({CURTO: _para("https://shein.top:99999/x")}, [])
     assert await quebrado.seguir(CURTO) is None
@@ -467,7 +478,7 @@ async def test_seguidor_le_so_o_cabecalho() -> None:
         return httpx.Response(302, headers={"Location": LINK}, stream=CorpoQueNaoPodeSerLido())
 
     seguidor = links.SeguidorDeLinks(httpx.AsyncClient(transport=httpx.MockTransport(responder)))
-    assert await seguidor.seguir(CURTO) == "575008614"
+    assert await seguidor.seguir(CURTO) == "22143644"
 
 
 async def test_link_da_shein_sem_id_que_nao_e_curto_nao_chama_o_seguidor(
@@ -506,7 +517,7 @@ async def test_foto_que_falhou_tenta_de_novo_sem_chamar_o_scraper_nem_gastar_bus
     modelo.turnos = [chamar_com_link(LINK)]
     await stylist.responder(CHAT_LIBERADO, "tenta de novo")
 
-    assert catalogo.pedidos == ["575008614"]
+    assert catalogo.pedidos == ["22143644"]
     assert stylist.banco.buscas_no_dia(CHAT_LIBERADO, HOJE) == 1
     visao = stylist.banco.categoria(CHAT_LIBERADO, "festa")
     assert visao is not None and len(visao.referencias) == 1

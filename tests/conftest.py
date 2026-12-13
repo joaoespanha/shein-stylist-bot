@@ -164,6 +164,15 @@ def itens_do_piloto() -> list[dict[str, Any]]:
     return list(json.loads(FIXTURE_DO_PILOTO.read_text()))
 
 
+DETALHE_REAL = Path(__file__).parent / "fixtures" / "scraper" / "detalhe-22143644.json"
+"""Resposta real do actor (13/12/2026, productDetail, região br) para um produto vivo."""
+
+
+def item_do_detalhe() -> dict[str, Any]:
+    [item] = json.loads(DETALHE_REAL.read_text())
+    return dict(item)
+
+
 class VitrineDaFixture:
     """Faz o papel do actor do Apify com os dados reais do piloto (#1)."""
 
@@ -205,10 +214,11 @@ class CanalFalso:
 
 
 class CatalogoFalso:
-    """Faz o papel do actor do Apify lendo um produto pelo id, com as linhas do piloto (#1)."""
+    """Faz o papel do actor do Apify lendo um produto pelo id: o produto da execução real do
+    productDetail e as linhas do piloto (#1)."""
 
     def __init__(self, itens: list[dict[str, Any]] | None = None) -> None:
-        linhas = itens if itens is not None else itens_do_piloto()
+        linhas = itens if itens is not None else [item_do_detalhe(), *itens_do_piloto()]
         self.itens = {str(item["goodsId"]): item for item in linhas}
         self.pedidos: list[str] = []
 

@@ -5,7 +5,7 @@ from datetime import date
 from pathlib import Path
 
 import httpx
-from conftest import itens_do_piloto
+from conftest import DETALHE_REAL, item_do_detalhe
 
 from stylist_bot.apify import ACTOR_URL, VitrineApify
 from stylist_bot.banco import Banco, ProdutoLido
@@ -22,28 +22,31 @@ def _vitrine(tmp_path: Path, responder):  # type: ignore[no-untyped-def]
     return VitrineApify("token-falso", banco, cliente, hoje=lambda: HOJE), banco
 
 
-async def test_detalhar_pede_um_produto_da_vitrine_br_e_le_a_linha(tmp_path: Path) -> None:
+async def test_detalhar_pede_um_produto_da_vitrine_br_e_le_a_linha_real(tmp_path: Path) -> None:
     pedidos: list[httpx.Request] = []
-    # A linha do productDetail tem o formato da linha da busca (README do actor); vem do piloto.
-    [linha, *_] = itens_do_piloto()
 
     def responder(pedido: httpx.Request) -> httpx.Response:
         pedidos.append(pedido)
-        return httpx.Response(200, json=[linha])
+        return httpx.Response(200, content=DETALHE_REAL.read_bytes())
 
     vitrine, banco = _vitrine(tmp_path, responder)
-    produto = await vitrine.detalhar("575008614")
+    produto = await vitrine.detalhar("22143644")
 
-    assert produto is not None
-    assert produto.goods_id == "575008614"
-    assert produto.titulo.startswith("Vestido Feminino Midi Florido")
-    assert produto.url_da_imagem.startswith("https://img.ltwebstatic.com/")
+    assert produto == ProdutoLido(
+        "22143644",
+        "ResortEase Loose Fit Men's Solid Color Button-Up Short Sleeve Casual Shirt, Holiday",
+        "https://br.shein.com/ResortEase-Loose-Fit-Men-s-Solid-Color-Button-Up-Short-Sleeve-"
+        "Casual-Shirt-Holiday-p-22143644.html",
+        "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/"
+        "fc6523b2443d0fad76dba8fe4257162b95f41deae0e80c6d18942c3f939ebb8f_thumbnail_405x552.jpg",
+        False,
+    )
     (pedido,) = pedidos
     assert str(pedido.url).startswith(ACTOR_URL)
     assert pedido.headers["Authorization"] == "Bearer token-falso"
     assert json.loads(pedido.content) == {
         "mode": "productDetail",
-        "goodsId": "575008614",
+        "goodsId": "22143644",
         "region": "br",
         "currency": "BRL",
         "maxResults": 1,
@@ -97,6 +100,5 @@ async def test_referencia_nao_precisa_de_preco(tmp_path: Path) -> None:
 
 
 async def test_linha_de_outro_produto_e_ignorada(tmp_path: Path) -> None:
-    [linha, *_] = itens_do_piloto()
-    vitrine, _ = _vitrine(tmp_path, lambda _: httpx.Response(200, json=[linha]))
+    vitrine, _ = _vitrine(tmp_path, lambda _: httpx.Response(200, json=[item_do_detalhe()]))
     assert await vitrine.detalhar("123") is None
