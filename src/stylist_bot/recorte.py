@@ -9,16 +9,18 @@ import io
 import logging
 import math
 
-from PIL import Image, UnidentifiedImageError
+from PIL import Image, ImageOps, UnidentifiedImageError
 
 from stylist_bot.carrinho import Foto, Print
 from stylist_bot.imagem import Imagem
 
 LADO_MAXIMO = 2576
+"""Limite do lado da imagem do modelo do Raio-X (`claude.MODELO`), no tier de alta resolução
+da API. Um modelo de outro tier reduz o print para outro tamanho e desalinha as caixas."""
 VISUAIS_MAXIMOS = 4784
-"""Limites de imagem do modelo do Raio-X (`claude.MODELO`), no tier de alta resolução da API.
-Um modelo de outro tier reduz o print para outro tamanho e desalinha as caixas."""
+"""Limite de tokens visuais por imagem do mesmo tier."""
 PIXELS_POR_VISUAL = 28
+"""Cada quadrado de 28x28 pixels é um token visual."""
 
 LADO_MINIMO = 48
 """Em pixels do print: menor que isso é um ícone ou um pedaço de texto, não a foto da peça."""
@@ -57,6 +59,12 @@ def tamanho_visto(largura: int, altura: int) -> tuple[int, int]:
     return cabe_ate, max(round(cabe_ate / proporcao), 1)
 
 
+def abrir(print_: Print) -> Image.Image:
+    """O print de pé, como a API o mostra ao modelo: ela aplica a orientação do EXIF."""
+    with Image.open(io.BytesIO(print_.dados)) as figura:
+        return ImageOps.exif_transpose(figura).convert("RGB")
+
+
 def recortar(prints: list[Print], foto: Foto | None) -> Imagem | None:
     """A foto do item recortada do print; None se não há caixa ou ela não parece uma foto.
 
@@ -64,7 +72,7 @@ def recortar(prints: list[Print], foto: Foto | None) -> Imagem | None:
     if foto is None or not 1 <= foto.print <= len(prints):
         return None
     try:
-        return _recortar(prints[foto.print - 1], foto)
+        return _recortar(abrir(prints[foto.print - 1]), foto)
     except (UnidentifiedImageError, OSError):
         log.warning("Print %d não abriu para o recorte", foto.print)
     except Exception:
@@ -72,22 +80,23 @@ def recortar(prints: list[Print], foto: Foto | None) -> Imagem | None:
     return None
 
 
-def _recortar(print_: Print, foto: Foto) -> Imagem | None:
-    with Image.open(io.BytesIO(print_.dados)) as figura:
-        largura, altura = figura.size
-        vista_w, vista_h = tamanho_visto(largura, altura)
-        escala_x, escala_y = largura / vista_w, altura / vista_h
-        esquerda = round(min(max(foto.esquerda, 0), vista_w) * escala_x)
-        direita = round(min(max(foto.direita, 0), vista_w) * escala_x)
-        topo = round(min(max(foto.topo, 0), vista_h) * escala_y)
-        base = round(min(max(foto.base, 0), vista_h) * escala_y)
-        w, h = direita - esquerda, base - topo
-        if (
-            min(w, h) < LADO_MINIMO
-            or max(w, h) > PROPORCAO_MAXIMA * min(w, h)
-            or w * h > FRACAO_MAXIMA_DO_PRINT * largura * altura
-        ):
-            return None
-        saida = io.BytesIO()
-        figura.convert("RGB").crop((esquerda, topo, direita, base)).save(saida, "JPEG", quality=85)
+def _recortar(figura: Image.Image, foto: Foto) -> Imagem | None:
+    largura, altura = figura.size
+    vista = tamanho_visto(largura, altura)
+
+    def no_print(valor: float, eixo: int) -> int:
+        """Um lado da caixa, preso dentro do print visto e levado ao tamanho do print."""
+        return round(min(max(valor, 0), vista[eixo]) * figura.size[eixo] / vista[eixo])
+
+    esquerda, direita = no_print(foto.esquerda, 0), no_print(foto.direita, 0)
+    topo, base = no_print(foto.topo, 1), no_print(foto.base, 1)
+    w, h = direita - esquerda, base - topo
+    if (
+        min(w, h) < LADO_MINIMO
+        or max(w, h) > PROPORCAO_MAXIMA * min(w, h)
+        or w * h > FRACAO_MAXIMA_DO_PRINT * largura * altura
+    ):
+        return None
+    saida = io.BytesIO()
+    figura.crop((esquerda, topo, direita, base)).save(saida, "JPEG", quality=85)
     return Imagem(media_type="image/jpeg", dados=saida.getvalue())

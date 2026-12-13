@@ -184,3 +184,19 @@ async def test_pergunta_de_categoria_descartada_leva_o_recorte_junto(
 
     festa = stylist.banco.categoria(CHAT_LIBERADO, "vestido de festa")
     assert festa is not None and festa.referencias == []
+
+
+def test_print_girado_pelo_exif_e_recortado_de_pe_como_o_modelo_o_ve() -> None:
+    # De pé, 600x1200 com a peça vermelha; guardado deitado, com o EXIF mandando girar.
+    de_pe = Image.new("RGB", (600, 1200), "white")
+    ImageDraw.Draw(de_pe).rectangle((100, 200, 299, 499), fill=VERMELHO)
+    exif = Image.Exif()
+    exif[0x0112] = 6  # Orientação: girar 90 graus no sentido horário para ver.
+    saida = io.BytesIO()
+    de_pe.transpose(Image.Transpose.ROTATE_90).save(saida, "JPEG", exif=exif)
+
+    imagem = recorte.recortar([Print("image/jpeg", saida.getvalue())], Foto(1, 100, 200, 300, 500))
+
+    assert imagem is not None
+    pedaco = abrir(imagem.dados)
+    assert pedaco.size == (200, 300) and perto(cor_do_meio(pedaco), VERMELHO)

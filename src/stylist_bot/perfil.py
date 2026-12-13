@@ -196,7 +196,8 @@ async def alimentar_com_o_carrinho(
                 novas.append(nome)
         referencia_id = None
         recorte = recortes.get(item.numero)
-        # O mesmo print num Raio-X seguinte dá o mesmo recorte: não vira outra Referência.
+        # A mesma foto já guardada na Categoria não vira outra Referência (só pega bytes
+        # iguais: a caixa do modelo varia uns pixels de um Raio-X para outro).
         if recorte is not None and not banco.tem_referencia_com_imagem(chat_id, nome, recorte):
             referencia_id = banco.guardar_referencia(
                 chat_id, nome, _referencia_do_item(item), recorte

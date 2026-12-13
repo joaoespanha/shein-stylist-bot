@@ -1,7 +1,6 @@
 """Adaptador do Claude: implementa o Modelo que o Stylist usa."""
 
 import base64
-import io
 import logging
 from collections.abc import Callable
 from datetime import date
@@ -18,7 +17,7 @@ from anthropic.types.beta import (
     BetaTextBlockParam,
     BetaToolParam,
 )
-from PIL import Image, UnidentifiedImageError
+from PIL import UnidentifiedImageError
 
 from stylist_bot import recorte
 from stylist_bot.banco import Banco
@@ -256,8 +255,7 @@ def _bloco_de_imagem(imagem: Imagem) -> BetaImageBlockParam:
 def _tamanho_visto(print_: Print) -> str:
     """ " (LxA px)" com o tamanho a que a API reduz o print; vazio se ele não abre."""
     try:
-        with Image.open(io.BytesIO(print_.dados)) as figura:
-            largura, altura = recorte.tamanho_visto(*figura.size)
+        largura, altura = recorte.tamanho_visto(*recorte.abrir(print_).size)
     except (UnidentifiedImageError, OSError):
         return ""
     return f" ({largura}x{altura} px)"
