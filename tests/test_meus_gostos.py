@@ -299,11 +299,11 @@ async def test_moodboard_que_quebra_nao_impede_o_texto_nem_as_outras_categorias(
     montar = moodboard.montar_referencias
     chamadas: list[int] = []
 
-    def quebrar_a_primeira(imagens: list[Imagem]) -> Imagem:
+    def quebrar_a_primeira(imagens: list[Imagem], numerar: bool = False) -> Imagem:
         chamadas.append(1)
         if len(chamadas) == 1:
             raise ValueError("PIL quebrou")
-        return montar(imagens)
+        return montar(imagens, numerar)
 
     monkeypatch.setattr(moodboard, "montar_referencias", quebrar_a_primeira)
     bot = BotFalso()
@@ -327,10 +327,10 @@ async def test_cada_moodboard_e_montado_na_hora_de_mandar_e_fora_do_loop(
     ordem: list[str] = []
     loop = threading.current_thread()
 
-    def anotar(imagens: list[Imagem]) -> Imagem:
+    def anotar(imagens: list[Imagem], numerar: bool = False) -> Imagem:
         assert threading.current_thread() is not loop, "montou o Moodboard no loop do bot"
         ordem.append("montou")
-        return montar(imagens)
+        return montar(imagens, numerar)
 
     class BotQueAnota(BotFalso):
         async def send_photo(self, chat_id: int, foto: bytes, caption: str = "", **_: Any) -> Any:

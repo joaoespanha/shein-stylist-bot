@@ -31,6 +31,7 @@ from stylist_bot.ferramentas import (
     Turno,
 )
 from stylist_bot.imagem import Imagem
+from stylist_bot.meus_gostos import Gosto
 from stylist_bot.prompt import montar_system
 from stylist_bot.sugestoes import Baixador, Canal, Vitrine, hoje_no_brasil
 
@@ -333,6 +334,14 @@ class Stylist:
             return None
         return meus_gostos.montar(self.banco, chat_id)
 
+    def apagar_recorte(self, chat_id: int, referencia_id: int) -> Gosto | None:
+        """Toque em "apagar N" no /meusgostos: tira a Referência de recorte do carrinho e
+        devolve a Categoria como ficou; None se não era um recorte dela. Sem await nem Claude
+        (o Resumo vem dos Sinais, que ficam): não precisa da trava do chat."""
+        if not self.liberado(chat_id):
+            return None
+        return meus_gostos.apagar_recorte(self.banco, chat_id, referencia_id)
+
     def iniciar_coloracao(self, chat_id: int) -> coloracao.Pergunta | None:
         """/coloracao: abre o quiz do zero e devolve a primeira pergunta."""
         if not self.liberado(chat_id):
@@ -444,6 +453,7 @@ class Stylist:
             else None
         )
         perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens, abrir_link)
+        meus_gostos.registrar_ferramenta(caixa, self.banco, chat_id)
         # A Reação em texto só faz sentido com um Moodboard que ela já viu: o que respondeu ou
         # um já enviado. Um Moodboard da Busca desta mesma mensagem ela ainda não viu.
         if respondido is not None or self.banco.tem_moodboard_enviado(chat_id):
