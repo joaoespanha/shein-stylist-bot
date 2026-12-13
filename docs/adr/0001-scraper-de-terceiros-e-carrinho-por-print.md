@@ -10,4 +10,4 @@ A Shein não tem API para quem compra: a SHEIN Open Platform é só para vendedo
 
 ## Consequences
 
-A busca depende de um terceiro que pode quebrar ou mudar de preço a qualquer momento. O acesso ao scraper fica num único adaptador (`VitrineApify`), para que trocar de actor afete só esse ponto. Ele atende a Busca (ferramenta `buscar_sugestoes`) e a leitura de um produto pelo id quando a Usuária cola um link da Shein (ferramenta `guardar_referencia`, modo `productDetail` do mesmo actor). Os links curtos do app são seguidos só pelo cabeçalho de redirecionamento, sem abrir a página da Shein.
+A busca depende de um terceiro que pode quebrar ou mudar de preço a qualquer momento. O acesso ao scraper fica num único adaptador (`VitrineApify`), para que trocar de actor afete só esse ponto. Ele atende a Busca, que passa por `sugestoes.garimpar` tanto na ferramenta `buscar_sugestoes` quanto no Envio semanal, e a leitura de um produto pelo id quando a Usuária cola um link da Shein (ferramenta `guardar_referencia`, modo `productDetail` do mesmo actor). Os links curtos do app são seguidos só pelo cabeçalho de redirecionamento, sem abrir a página da Shein.

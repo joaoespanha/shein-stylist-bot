@@ -10,6 +10,7 @@ from typing import Protocol, TypedDict
 from stylist_bot import (
     cartela,
     coloracao,
+    envio_semanal,
     links,
     meus_gostos,
     perfil,
@@ -288,6 +289,37 @@ class Stylist:
                     self.banco, self.modelo, chat_id, moodboard.categoria
                 )
         return toque
+
+    async def envio_semanal_de_todas(self, canal_de: Callable[[int], Canal], semana: date) -> None:
+        """O Envio semanal de cada Usuária, uma de cada vez (uma execução do Apify por vez). O
+        erro de uma não impede as outras."""
+        for chat_id in sorted(self.liberados):
+            try:
+                estado = await self.envio_semanal(chat_id, canal_de(chat_id), semana)
+                log.info("Envio semanal %s para o chat %s: %s", semana, chat_id, estado)
+            except Exception:
+                log.exception("Envio semanal %s falhou para o chat %s", semana, chat_id)
+
+    async def envio_semanal(self, chat_id: int, canal: Canal, semana: date) -> str | None:
+        """O Envio semanal da sexta `semana` para esta Usuária; devolve o estado gravado, ou None
+        se ela não é Usuária ou o bot está sem vitrine."""
+        if not self.liberado(chat_id) or self.vitrine is None or self.baixador is None:
+            return None
+        # Pega a trava do chat: espera a conversa, o Raio-X ou a Reação em andamento, e o que ela
+        # mandar agora espera o envio. Só o agendador chama isto, nunca algo já dentro da trava.
+        async with self._travas[chat_id]:
+            system = montar_system(self.persona, self.banco.perfil_no_prompt(chat_id))
+            return await envio_semanal.enviar(
+                self.banco,
+                self.modelo,
+                self.vitrine,
+                self.baixador,
+                canal,
+                chat_id,
+                system,
+                semana,
+                self.hoje,
+            )
 
     def meus_gostos(self, chat_id: int) -> list[meus_gostos.Gosto] | None:
         """O /meusgostos: só lê o banco, sem a trava (ver `meus_gostos`)."""

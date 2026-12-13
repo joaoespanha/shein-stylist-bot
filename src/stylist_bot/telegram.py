@@ -1,12 +1,12 @@
 """Casca do Telegram: long polling, repassando /start, /meusgostos, texto, fotos de gosto,
-prints e a coloração (/coloracao, quiz em botões e selfie)."""
+prints e a coloração (/coloracao, quiz em botões e selfie); e o agendador do Envio semanal."""
 
 import asyncio
 import contextlib
 import functools
 import logging
 from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
-from datetime import timedelta
+from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
 from telegram import Document, InlineKeyboardButton, InlineKeyboardMarkup, PhotoSize, Update
@@ -23,7 +23,7 @@ from telegram.ext import (
     filters,
 )
 
-from stylist_bot import coloracao, meus_gostos
+from stylist_bot import coloracao, envio_semanal, meus_gostos
 from stylist_bot.banco import Reacao
 from stylist_bot.carrinho import Print
 from stylist_bot.imagem import Imagem
@@ -44,6 +44,7 @@ REACOES: dict[str, Reacao] = {"amei": "amei", "nao_curti": "nao_curti"}
 MOODBOARD_SUMIU = "Não achei esse Moodboard por aqui."
 BOTAO_INVALIDO = "Esse botão não funciona mais."
 QUIZ = "cor"
+AGENDADOR = "agendador_do_envio_semanal"
 
 log = logging.getLogger(__name__)
 
@@ -361,7 +362,37 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
                 # Uma Categoria que o Telegram recusou não impede as outras de chegar.
                 log.exception("Não consegui mandar o gosto %r", gosto.titulo)
 
-    app = Application.builder().token(token).build()
+    async def ligar_o_envio_semanal(app: Application) -> None:  # type: ignore[type-arg]
+        """Sobe o agendador do Envio semanal junto com o bot. Sem vitrine não há Busca."""
+        if stylist.vitrine is None:
+            log.warning("Sem vitrine: o Envio semanal fica desligado.")
+            return
+        app.bot_data[AGENDADOR] = asyncio.create_task(
+            envio_semanal.rodar(
+                lambda: datetime.now(UTC),
+                asyncio.sleep,
+                lambda semana: stylist.envio_semanal_de_todas(
+                    lambda chat_id: CanalDoTelegram(app.bot, chat_id), semana
+                ),
+            )
+        )
+
+    async def desligar_o_envio_semanal(app: Application) -> None:  # type: ignore[type-arg]
+        """Cancela o agendador e espera ele terminar, antes de o bot fechar a conexão: um envio
+        no meio sai pela trava e a semana já está gravada."""
+        agendador = app.bot_data.pop(AGENDADOR, None)
+        if agendador is not None:
+            agendador.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await agendador
+
+    app = (
+        Application.builder()
+        .token(token)
+        .post_init(ligar_o_envio_semanal)
+        .post_stop(desligar_o_envio_semanal)
+        .build()
+    )
     app.add_handler(TypeHandler(Update, barrar_nao_liberados), group=-1)
     app.add_handler(CommandHandler("start", ao_start))
     app.add_handler(CommandHandler("meusgostos", ao_meus_gostos))

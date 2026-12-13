@@ -7,11 +7,11 @@ from collections.abc import Callable, Mapping
 from dataclasses import dataclass
 from datetime import date, datetime
 from decimal import Decimal, InvalidOperation
-from typing import Any, Protocol
+from typing import Any, Literal, Protocol
 from zoneinfo import ZoneInfo
 
 from stylist_bot import moodboard
-from stylist_bot.banco import Banco, SugestaoDoMoodboard
+from stylist_bot.banco import Banco, JaSugeridos, SugestaoDoMoodboard
 from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
 from stylist_bot.perfil import chave_do_tamanho_habitual
@@ -224,78 +224,137 @@ def registrar_ferramenta(
     """Põe buscar_sugestoes na Caixa desta mensagem, presa a esta Usuária e a este canal."""
 
     async def buscar_sugestoes(argumentos: dict[str, Any]) -> Resultado:
-        dia = hoje()
-        if banco.buscas_no_dia(chat_id, dia) >= BUSCAS_POR_DIA:
-            return Resultado(INSTRUCAO_LIMITE)
         termo = str(argumentos["termo_de_busca"]).strip()
-        # Conta logo após conferir, sem await no meio: duas mensagens juntas não passam de 8.
-        # E conta antes de chamar o scraper, que cobra mesmo quando falha.
-        banco.registrar_busca(chat_id, dia, termo)
-        categoria = str(argumentos["categoria"]).strip()
+        if not contar_busca(banco, chat_id, hoje(), termo):
+            return Resultado(INSTRUCAO_LIMITE)
         bruto = argumentos.get("preco_maximo")
-        preco_maximo = Decimal(str(bruto)) if bruto not in (None, "") else None
-        # Sem Tamanho habitual para o tipo de peça: busca sem filtro e pede para conferir.
-        habitual = banco.perfil_global(chat_id).get(
-            chave_do_tamanho_habitual(str(argumentos["tipo_de_peca"]))
+        garimpo = await garimpar(
+            banco,
+            escolhedor,
+            vitrine,
+            baixador,
+            canal,
+            chat_id,
+            system,
+            PedidoDeBusca(
+                categoria=str(argumentos["categoria"]).strip(),
+                tipo_de_peca=str(argumentos["tipo_de_peca"]),
+                pedido=str(argumentos["pedido"]),
+                termo=termo,
+                preco_maximo=Decimal(str(bruto)) if bruto not in (None, "") else None,
+            ),
+            aviso=AVISO_GARIMPANDO,
         )
-        tamanho = normalizar_tamanho(habitual) if habitual and habitual.strip() else None
-        await canal.avisar(AVISO_GARIMPANDO)
-        produtos = await vitrine.buscar(termo, tamanho, preco_maximo)
-        lista_de_candidatos = candidatos(produtos, tamanho, preco_maximo)[:CANDIDATOS]
-        if not lista_de_candidatos:
+        if garimpo.texto is None:
             return Resultado(
                 f'Nada achado para "{termo}" no tamanho e orçamento dela. Conte isso a ela e '
                 "sugira outro termo ou orçamento."
+                if garimpo.falha == "nada_achado"
+                else "Nada para mostrar: as fotos das peças não baixaram. Conte isso a ela e "
+                "peça para tentar de novo daqui a pouco."
             )
-        visao = banco.categoria(chat_id, categoria, imagens=3)
-        resumo = visao.resumo if visao else ""
-        referencias = [r.imagem for r in visao.referencias if r.imagem][:3] if visao else []
-        escolhidas = await escolher(
-            escolhedor,
-            baixador,
-            system,
-            str(argumentos["pedido"]),
-            resumo,
-            referencias,
-            lista_de_candidatos,
-        )
-        if not escolhidas:
-            return Resultado(
-                "Nada para mostrar: as fotos das peças não baixaram. Conte isso a ela e peça "
-                "para tentar de novo daqui a pouco."
-            )
-        imagens = [e.miniatura or Imagem("image/jpeg", b"") for e in escolhidas]
-        texto = escrever(escolhidas, tamanho)
-        # Guardado antes de enviar: os botões de Reação levam o id do Moodboard.
-        moodboard_id = banco.guardar_moodboard(
-            chat_id,
-            categoria,
-            [
-                SugestaoDoMoodboard(
-                    e.produto.goods_id,
-                    e.produto.titulo,
-                    e.produto.preco,
-                    e.produto.url,
-                    e.miniatura,
-                )
-                for e in escolhidas
-            ],
-        )
-        mensagens = await canal.enviar_moodboard(
-            moodboard.montar([e.produto.preco for e in escolhidas], imagens),
-            texto,
-            moodboard_id,
-            len(escolhidas),
-        )
-        banco.ligar_mensagens_ao_moodboard(chat_id, moodboard_id, mensagens)
         # Entra no histórico, para ela poder falar "gostei da 2" depois.
-        banco.guardar_mensagem(chat_id, "assistant", texto)
+        banco.guardar_mensagem(chat_id, "assistant", garimpo.texto)
         return Resultado(
             "Ela já recebeu o Moodboard e esta lista com preços e links:\n\n"
-            f"{texto}\n\nResponda só um comentário curto, sem repetir a lista nem os links."
+            f"{garimpo.texto}\n\nResponda só um comentário curto, sem repetir a lista nem os links."
         )
 
     caixa.registrar(FERRAMENTA, buscar_sugestoes)
+
+
+def contar_busca(banco: Banco, chat_id: int, dia: date, termo: str) -> bool:
+    """Confere o limite do dia e já conta a Busca; False se as 8 de hoje acabaram.
+
+    Sem await: chamada sob a trava do chat, duas mensagens juntas não passam de 8. E conta
+    antes de chamar o scraper, que cobra mesmo quando falha."""
+    if banco.buscas_no_dia(chat_id, dia) >= BUSCAS_POR_DIA:
+        return False
+    banco.registrar_busca(chat_id, dia, termo)
+    return True
+
+
+@dataclass(frozen=True)
+class PedidoDeBusca:
+    categoria: str
+    tipo_de_peca: str
+    """Tipo de peça no singular: acha o Tamanho habitual no Perfil global."""
+    pedido: str
+    """O que se quer, em texto, para a escolha do Claude."""
+    termo: str
+    preco_maximo: Decimal | None = None
+
+
+@dataclass(frozen=True)
+class Garimpo:
+    texto: str | None
+    """A lista com preços e links que ela recebeu; None se nada foi enviado."""
+    falha: Literal["nada_achado", "sem_fotos"] | None = None
+
+
+async def garimpar(
+    banco: Banco,
+    escolhedor: Escolhedor,
+    vitrine: Vitrine,
+    baixador: Baixador,
+    canal: Canal,
+    chat_id: int,
+    system: str,
+    pedido: PedidoDeBusca,
+    aviso: str | None = None,
+    abertura: str | None = None,
+    excluir: JaSugeridos | None = None,
+) -> Garimpo:
+    """O miolo da Busca, já contada: scraper, filtros, escolha do Claude e o Moodboard com os
+    botões de Reação. `aviso` sai antes do scraper; `abertura`, só se houver peças, logo antes do
+    Moodboard. `excluir` tira os produtos já sugeridos, em qualquer cor.
+
+    Não pega a trava do chat nem grava na conversa: quem chama já está sob a trava."""
+    # Sem Tamanho habitual para o tipo de peça: busca sem filtro e pede para conferir.
+    habitual = banco.perfil_global(chat_id).get(chave_do_tamanho_habitual(pedido.tipo_de_peca))
+    tamanho = normalizar_tamanho(habitual) if habitual and habitual.strip() else None
+    if aviso is not None:
+        await canal.avisar(aviso)
+    produtos = await vitrine.buscar(pedido.termo, tamanho, pedido.preco_maximo)
+    lista_de_candidatos = candidatos(produtos, tamanho, pedido.preco_maximo, excluir)[:CANDIDATOS]
+    if not lista_de_candidatos:
+        return Garimpo(None, "nada_achado")
+    visao = banco.categoria(chat_id, pedido.categoria, imagens=3)
+    resumo = visao.resumo if visao else ""
+    referencias = [r.imagem for r in visao.referencias if r.imagem][:3] if visao else []
+    escolhidas = await escolher(
+        escolhedor, baixador, system, pedido.pedido, resumo, referencias, lista_de_candidatos
+    )
+    if not escolhidas:
+        return Garimpo(None, "sem_fotos")
+    imagens = [e.miniatura or Imagem("image/jpeg", b"") for e in escolhidas]
+    texto = escrever(escolhidas, tamanho)
+    # Guardado antes de enviar: os botões de Reação levam o id do Moodboard.
+    moodboard_id = banco.guardar_moodboard(
+        chat_id,
+        pedido.categoria,
+        [
+            SugestaoDoMoodboard(
+                e.produto.goods_id,
+                e.produto.titulo,
+                e.produto.preco,
+                e.produto.url,
+                e.miniatura,
+                relacao=e.produto.relacao,
+            )
+            for e in escolhidas
+        ],
+    )
+    if abertura is not None:
+        await canal.avisar(abertura)
+    mensagens = await canal.enviar_moodboard(
+        moodboard.montar([e.produto.preco for e in escolhidas], imagens),
+        texto,
+        moodboard_id,
+        len(escolhidas),
+    )
+    banco.ligar_mensagens_ao_moodboard(chat_id, moodboard_id, mensagens)
+    return Garimpo(texto)
 
 
 async def _baixar(baixador: Baixador, url: str) -> Imagem | None:
@@ -392,11 +451,23 @@ def _tamanhos(atributos: object) -> frozenset[str] | None:
 
 
 def candidatos(
-    produtos: list[Produto], tamanho: str | None, preco_maximo: Decimal | None
+    produtos: list[Produto],
+    tamanho: str | None,
+    preco_maximo: Decimal | None,
+    excluir: JaSugeridos | None = None,
 ) -> list[Produto]:
     """Filtra antes de deduplicar: se a cor mais barata não serve, outra cor ainda vale.
-    O corte pela Nota vem depois do dedup, para contar produtos e não cores."""
-    return cortar_pela_nota(deduplicar_cores(filtrar(produtos, tamanho, preco_maximo)))
+    O corte pela Nota vem depois do dedup, para contar produtos e não cores.
+
+    `excluir` tira os produtos já sugeridos, em qualquer cor: pelo goodsId e pela relação
+    guardada. Para as Sugestões de antes de guardar a relação, vale a relação do goodsId antigo
+    quando ele volta na Busca."""
+    excluir = excluir or JaSugeridos()
+    relacoes = excluir.relacoes | {p.relacao for p in produtos if p.goods_id in excluir.goods_ids}
+    novos = [
+        p for p in produtos if p.goods_id not in excluir.goods_ids and p.relacao not in relacoes
+    ]
+    return cortar_pela_nota(deduplicar_cores(filtrar(novos, tamanho, preco_maximo)))
 
 
 def cortar_pela_nota(produtos: list[Produto]) -> list[Produto]:

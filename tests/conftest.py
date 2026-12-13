@@ -74,6 +74,8 @@ class ModeloFalso:
     chamadas_com_imagens: list[ChamadaComPrints] = field(default_factory=list)
     coloracoes: list[dict[str, Any] | Exception] = field(default_factory=list)
     """O que o modelo "lê" em cada selfie; uma Exception é levantada no lugar."""
+    termos: list[dict[str, Any] | Exception] = field(default_factory=list)
+    """O que o modelo propõe para cada Envio semanal; uma Exception é levantada no lugar."""
 
     async def responder_com_imagens(
         self,
@@ -84,6 +86,11 @@ class ModeloFalso:
         uso: str = "escolha",
     ) -> str:
         self.chamadas_com_imagens.append(ChamadaComPrints(system, pedido, list(imagens)))
+        if uso == "envio_semanal":
+            resposta = self.termos.pop(0)
+            if isinstance(resposta, Exception):
+                raise resposta
+            return json.dumps(resposta)
         if uso == "coloracao":
             resposta = self.coloracoes.pop(0)
             if isinstance(resposta, Exception):

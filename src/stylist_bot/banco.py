@@ -125,6 +125,7 @@ CREATE TABLE IF NOT EXISTS sugestoes_do_moodboard (
     miniatura BLOB,
     reacao TEXT CHECK (reacao IN ('amei', 'nao_curti')),
     referencia_id INTEGER REFERENCES referencias (id),
+    relacao TEXT,
     PRIMARY KEY (moodboard_id, numero)
 );
 CREATE TABLE IF NOT EXISTS mensagens_do_moodboard (
@@ -173,6 +174,18 @@ CREATE TABLE IF NOT EXISTS coloracoes_em_andamento (
     chat_id INTEGER PRIMARY KEY,
     respostas TEXT NOT NULL DEFAULT '{}',
     atualizada_em TEXT NOT NULL DEFAULT (datetime('now'))
+);
+"""
+
+ESQUEMA_DO_ENVIO_SEMANAL = """
+CREATE TABLE IF NOT EXISTS envios_semanais (
+    chat_id INTEGER NOT NULL,
+    semana TEXT NOT NULL,
+    estado TEXT NOT NULL,
+    categoria TEXT,
+    termo TEXT,
+    criado_em TEXT NOT NULL DEFAULT (datetime('now')),
+    PRIMARY KEY (chat_id, semana)
 );
 """
 
@@ -242,6 +255,16 @@ class SugestaoDoMoodboard:
     reacao: Reacao | None = None
     referencia_id: int | None = None
     """A Referência que o "amei" criou, para desfazer se ela mudar de ideia."""
+    relacao: str | None = None
+    """O produto, igual para todas as cores; None nos Moodboards de antes de guardar isso."""
+
+
+@dataclass(frozen=True)
+class JaSugeridos:
+    """O que já foi sugerido a uma Usuária: os goodsIds e os produtos (todas as cores)."""
+
+    goods_ids: frozenset[str] = frozenset()
+    relacoes: frozenset[str] = frozenset()
 
 
 @dataclass(frozen=True)
@@ -288,6 +311,15 @@ class Banco:
         self._conexao.executescript(ESQUEMA_DOS_MOODBOARDS)
         self._conexao.executescript(ESQUEMA_DA_COLORACAO)
         self._conexao.executescript(ESQUEMA_DOS_LINKS)
+        self._conexao.executescript(ESQUEMA_DO_ENVIO_SEMANAL)
+        self._acrescentar_coluna("sugestoes_do_moodboard", "relacao", "TEXT")
+
+    def _acrescentar_coluna(self, tabela: str, coluna: str, tipo: str) -> None:
+        """Banco de antes da coluna: CREATE TABLE IF NOT EXISTS não mexe em tabela que já existe."""
+        colunas = {linha[1] for linha in self._conexao.execute(f"PRAGMA table_info({tabela})")}
+        if coluna not in colunas:
+            with self._conexao:
+                self._conexao.execute(f"ALTER TABLE {tabela} ADD COLUMN {coluna} {tipo}")
 
     def guardar_mensagem(self, chat_id: int, papel: Papel, texto: str) -> None:
         with self._conexao:
@@ -735,8 +767,8 @@ class Banco:
             moodboard_id = int(cursor.lastrowid or 0)
             self._conexao.executemany(
                 """INSERT INTO sugestoes_do_moodboard
-                (moodboard_id, numero, goods_id, titulo, preco, url, media_type, miniatura)
-                VALUES (?, ?, ?, ?, ?, ?, ?, ?)""",
+                (moodboard_id, numero, goods_id, titulo, preco, url, media_type, miniatura,
+                relacao) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)""",
                 [
                     (
                         moodboard_id,
@@ -747,6 +779,7 @@ class Banco:
                         s.url,
                         s.miniatura.media_type if s.miniatura else None,
                         s.miniatura.dados if s.miniatura else None,
+                        s.relacao,
                     )
                     for numero, s in enumerate(sugestoes, start=1)
                 ],
@@ -771,11 +804,12 @@ class Banco:
                 miniatura=None if dados is None else Imagem(media_type, bytes(dados)),
                 reacao=reacao,
                 referencia_id=referencia_id,
+                relacao=relacao,
             )
-            for goods_id, titulo, preco, url, media_type, dados, reacao, referencia_id in (
+            for goods_id, titulo, preco, url, media_type, dados, reacao, referencia_id, relacao in (
                 self._conexao.execute(
                     """SELECT goods_id, titulo, preco, url, media_type, miniatura, reacao,
-                    referencia_id FROM sugestoes_do_moodboard WHERE moodboard_id = ?
+                    referencia_id, relacao FROM sugestoes_do_moodboard WHERE moodboard_id = ?
                     ORDER BY numero""",
                     (moodboard_id,),
                 )
@@ -897,3 +931,53 @@ class Banco:
                 WHERE moodboard_id = ? AND numero = ?""",
                 (reacao, referencia_id, moodboard_id, numero),
             )
+
+    # Envio semanal
+
+    def envio_semanal_feito(self, chat_id: int, semana: date) -> bool:
+        """Já passou pelo envio dessa semana (enviado, pulado ou falho)."""
+        linha = self._conexao.execute(
+            "SELECT 1 FROM envios_semanais WHERE chat_id = ? AND semana = ?",
+            (chat_id, semana.isoformat()),
+        ).fetchone()
+        return linha is not None
+
+    def registrar_envio_semanal(
+        self,
+        chat_id: int,
+        semana: date,
+        estado: str,
+        categoria: str | None = None,
+        termo: str | None = None,
+    ) -> None:
+        """Grava (ou atualiza) o envio da semana. Com `termo`, a Busca foi feita: conta para o
+        rodízio das Categorias."""
+        with self._conexao:
+            self._conexao.execute(
+                """INSERT OR REPLACE INTO envios_semanais
+                (chat_id, semana, estado, categoria, termo) VALUES (?, ?, ?, ?, ?)""",
+                (chat_id, semana.isoformat(), estado, categoria, termo),
+            )
+
+    def ultimos_envios_semanais(self, chat_id: int) -> dict[str, tuple[date, str]]:
+        """Por Categoria, a semana e o termo da última Busca do Envio semanal."""
+        ultimos: dict[str, tuple[date, str]] = {}
+        for categoria, semana, termo in self._conexao.execute(
+            """SELECT categoria, semana, termo FROM envios_semanais
+            WHERE chat_id = ? AND termo IS NOT NULL ORDER BY semana""",
+            (chat_id,),
+        ):
+            ultimos[categoria] = (date.fromisoformat(semana), termo)
+        return ultimos
+
+    def ja_sugeridos(self, chat_id: int) -> JaSugeridos:
+        """Os goodsIds e os produtos de todos os Moodboards de Sugestões já guardados para ela."""
+        linhas = self._conexao.execute(
+            """SELECT s.goods_id, s.relacao FROM sugestoes_do_moodboard s
+            JOIN moodboards m ON m.id = s.moodboard_id WHERE m.chat_id = ?""",
+            (chat_id,),
+        ).fetchall()
+        return JaSugeridos(
+            goods_ids=frozenset(goods_id for goods_id, _ in linhas),
+            relacoes=frozenset(relacao for _, relacao in linhas if relacao is not None),
+        )
