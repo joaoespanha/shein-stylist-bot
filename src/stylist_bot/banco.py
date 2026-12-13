@@ -313,6 +313,9 @@ class Banco:
         self._conexao.executescript(ESQUEMA_DOS_LINKS)
         self._conexao.executescript(ESQUEMA_DO_ENVIO_SEMANAL)
         self._acrescentar_coluna("sugestoes_do_moodboard", "relacao", "TEXT")
+        self._acrescentar_coluna("sinais_pendentes", "referencia", "TEXT")
+        self._acrescentar_coluna("sinais_pendentes", "media_type", "TEXT")
+        self._acrescentar_coluna("sinais_pendentes", "recorte", "BLOB")
 
     def _acrescentar_coluna(self, tabela: str, coluna: str, tipo: str) -> None:
         """Banco de antes da coluna: CREATE TABLE IF NOT EXISTS não mexe em tabela que já existe."""
@@ -512,12 +515,31 @@ class Banco:
             )
         ]
 
-    def guardar_pendencia(self, chat_id: int, sinal_id: int, sugerida: str, parecida: str) -> None:
+    def guardar_pendencia(
+        self,
+        chat_id: int,
+        sinal_id: int,
+        sugerida: str,
+        parecida: str,
+        referencia: str = "",
+        recorte: Imagem | None = None,
+    ) -> None:
+        """Um Sinal do carrinho à espera da pergunta de Categoria. Com `recorte` (a foto do
+        item), a resposta cria também a Referência, descrita por `referencia`."""
         with self._conexao:
             self._conexao.execute(
-                """INSERT INTO sinais_pendentes (sinal_id, chat_id, sugerida, parecida)
-                VALUES (?, ?, ?, ?)""",
-                (sinal_id, chat_id, sugerida, parecida),
+                """INSERT INTO sinais_pendentes
+                (sinal_id, chat_id, sugerida, parecida, referencia, media_type, recorte)
+                VALUES (?, ?, ?, ?, ?, ?, ?)""",
+                (
+                    sinal_id,
+                    chat_id,
+                    sugerida,
+                    parecida,
+                    referencia,
+                    recorte.media_type if recorte else None,
+                    recorte.dados if recorte else None,
+                ),
             )
 
     def pendencias(self, chat_id: int) -> list[Pendencia]:
@@ -584,8 +606,23 @@ class Banco:
             )
 
     def resolver_pendencia(self, chat_id: int, sugerida: str, categoria: str) -> int:
-        """Põe na `categoria` os Sinais pendentes da `sugerida`; devolve quantos eram."""
+        """Põe na `categoria` os Sinais pendentes da `sugerida`, com a Referência de cada
+        recorte guardado; devolve quantos Sinais eram."""
         categoria_id = self.garantir_categoria(chat_id, categoria)
+        recortes = self._conexao.execute(
+            """SELECT sinal_id, referencia, media_type, recorte FROM sinais_pendentes
+            WHERE chat_id = ? AND sugerida = ? AND recorte IS NOT NULL ORDER BY sinal_id""",
+            (chat_id, sugerida),
+        ).fetchall()
+        for sinal_id, referencia, media_type, dados in recortes:
+            imagem = Imagem(media_type=media_type, dados=bytes(dados))
+            if self.tem_referencia_com_imagem(chat_id, categoria, imagem):
+                continue
+            referencia_id = self.guardar_referencia(chat_id, categoria, referencia, imagem)
+            with self._conexao:
+                self._conexao.execute(
+                    "UPDATE sinais SET referencia_id = ? WHERE id = ?", (referencia_id, sinal_id)
+                )
         with self._conexao:
             cursor = self._conexao.execute(
                 """UPDATE sinais SET categoria_id = ? WHERE id IN (

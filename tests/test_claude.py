@@ -1,8 +1,10 @@
+import io
 from types import SimpleNamespace
 from typing import Any, cast
 
 from anthropic import AsyncAnthropic
 from anthropic.types.beta import BetaMessage
+from PIL import Image
 
 from stylist_bot.claude import Claude
 from stylist_bot.ferramentas import (
@@ -128,3 +130,24 @@ async def test_recusa_na_reescrita_do_resumo_vira_erro() -> None:
 
     with pytest.raises(ModeloIndisponivel):
         await modelo.reescrever_resumo("s", "pedido")
+
+
+async def test_raio_x_numera_os_prints_com_o_tamanho_em_que_o_modelo_os_ve() -> None:
+    modelo, cliente = claude(
+        {"stop_reason": "end_turn", "content": [{"type": "text", "text": "{}"}]}
+    )
+    saida = io.BytesIO()
+    Image.new("RGB", (3840, 2160), "white").save(saida, "PNG")
+    grande = Imagem("image/png", saida.getvalue())
+    quebrado = Imagem("image/jpeg", b"x")
+
+    await modelo.responder_em_json("s", "faz o Raio-X", [grande, quebrado], {"type": "object"})
+
+    [pedido] = cliente.pedidos
+    [usuaria] = pedido["messages"]
+    blocos = usuaria["content"]
+    assert [b["type"] for b in blocos] == ["text", "image", "text", "image", "text"]
+    # As caixas vêm em pixels do print reduzido: o rótulo diz esse tamanho ao modelo.
+    assert blocos[0]["text"] == "Print 1 (2576x1449 px):"
+    assert blocos[2]["text"] == "Print 2:"
+    assert blocos[4]["text"] == "faz o Raio-X"

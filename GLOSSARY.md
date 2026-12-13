@@ -51,7 +51,7 @@ Um Sinal que a Usuária deu de forma explícita: quando diz "esse é meu gosto p
 _Avoid_: confirmação
 
 **Referência**:
-Um exemplo concreto do gosto de uma Categoria: uma imagem com descrição em texto, ou só a descrição. Vem de uma foto, um print ou um link que a Usuária mandou, ou de uma Sugestão que ela amou.
+Um exemplo concreto do gosto de uma Categoria: uma imagem com descrição em texto, ou só a descrição. Vem de uma foto, um print ou um link que a Usuária mandou, de uma Sugestão que ela amou, ou do recorte da foto de um item do carrinho que passou pelo Raio-X (recorte que não parece a foto da peça é descartado, e o item fica só como Sinal fraco).
 _Avoid_: exemplo, inspiração
 
 ## Sugestões
