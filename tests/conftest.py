@@ -9,7 +9,8 @@ from typing import Any
 import pytest
 
 from stylist_bot import sugestoes
-from stylist_bot.banco import Banco
+from stylist_bot.apify import ler_produto_do_link
+from stylist_bot.banco import Banco, ProdutoLido
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
 from stylist_bot.imagem import Imagem
@@ -211,10 +212,10 @@ class CatalogoFalso:
         self.itens = {str(item["goodsId"]): item for item in linhas}
         self.pedidos: list[str] = []
 
-    async def detalhar(self, goods_id: str) -> Produto | None:
+    async def detalhar(self, goods_id: str) -> ProdutoLido | None:
         self.pedidos.append(goods_id)
         item = self.itens.get(goods_id)
-        return None if item is None else sugestoes.ler_item(item)
+        return None if item is None else ler_produto_do_link(item)
 
 
 class BaixadorFalso:

@@ -160,9 +160,10 @@ CREATE TABLE IF NOT EXISTS produtos_dos_links (
     goods_id TEXT PRIMARY KEY,
     titulo TEXT NOT NULL,
     url TEXT NOT NULL,
-    media_type TEXT NOT NULL,
-    imagem BLOB NOT NULL,
+    url_da_imagem TEXT NOT NULL,
     esgotado INTEGER NOT NULL,
+    media_type TEXT,
+    imagem BLOB,
     lido_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
 """
@@ -252,6 +253,18 @@ class ProdutoDoLink:
     url: str
     imagem: Imagem
     esgotado: bool
+
+
+@dataclass(frozen=True)
+class ProdutoLido:
+    """O que o scraper devolveu de um produto pelo id; a foto, baixada à parte, quando já veio."""
+
+    goods_id: str
+    titulo: str
+    url: str
+    url_da_imagem: str
+    esgotado: bool
+    foto: Imagem | None = None
 
 
 @dataclass(frozen=True)
@@ -633,32 +646,40 @@ class Banco:
             )
         ]
 
-    def produto_do_link(self, goods_id: str) -> ProdutoDoLink | None:
-        """Um produto já aberto por link, de qualquer Usuária: abrir de novo não paga o scraper."""
+    def produto_lido(self, goods_id: str) -> ProdutoLido | None:
+        """Um produto já lido pelo scraper a partir de um link, de qualquer Usuária: abrir o
+        mesmo link de novo não paga o scraper nem gasta Busca, mesmo se a foto falhou."""
         linha = self._conexao.execute(
-            """SELECT titulo, url, media_type, imagem, esgotado FROM produtos_dos_links
-            WHERE goods_id = ?""",
+            """SELECT titulo, url, url_da_imagem, esgotado, media_type, imagem
+            FROM produtos_dos_links WHERE goods_id = ?""",
             (goods_id,),
         ).fetchone()
         if linha is None:
             return None
-        titulo, url, media_type, imagem, esgotado = linha
-        foto = Imagem(media_type, bytes(imagem))
-        return ProdutoDoLink(goods_id, titulo, url, foto, bool(esgotado))
+        titulo, url, url_da_imagem, esgotado, media_type, imagem = linha
+        foto = None if imagem is None else Imagem(media_type, bytes(imagem))
+        return ProdutoLido(goods_id, titulo, url, url_da_imagem, bool(esgotado), foto)
 
-    def guardar_produto_do_link(self, produto: ProdutoDoLink) -> None:
+    def guardar_produto_lido(self, produto: ProdutoLido) -> None:
+        """Guarda o que o scraper leu, logo depois de ler: a foto vem depois, à parte."""
         with self._conexao:
             self._conexao.execute(
                 """INSERT OR REPLACE INTO produtos_dos_links
-                (goods_id, titulo, url, media_type, imagem, esgotado) VALUES (?, ?, ?, ?, ?, ?)""",
+                (goods_id, titulo, url, url_da_imagem, esgotado) VALUES (?, ?, ?, ?, ?)""",
                 (
                     produto.goods_id,
                     produto.titulo,
                     produto.url,
-                    produto.imagem.media_type,
-                    produto.imagem.dados,
+                    produto.url_da_imagem,
                     int(produto.esgotado),
                 ),
+            )
+
+    def guardar_foto_do_produto(self, goods_id: str, foto: Imagem) -> None:
+        with self._conexao:
+            self._conexao.execute(
+                "UPDATE produtos_dos_links SET media_type = ?, imagem = ? WHERE goods_id = ?",
+                (foto.media_type, foto.dados, goods_id),
             )
 
     def registrar_busca(self, chat_id: int, dia: date, termo: str) -> None:

@@ -1,3 +1,4 @@
+from collections.abc import AsyncIterator
 from pathlib import Path
 
 import httpx
@@ -14,10 +15,11 @@ from conftest import (
 )
 
 from stylist_bot import links
+from stylist_bot.banco import ProdutoLido
 from stylist_bot.ferramentas import Resultado, Turno
 from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Stylist
-from stylist_bot.sugestoes import BUSCAS_POR_DIA, Produto
+from stylist_bot.sugestoes import BUSCAS_POR_DIA
 
 
 @pytest.mark.parametrize(
@@ -31,6 +33,7 @@ from stylist_bot.sugestoes import BUSCAS_POR_DIA, Produto
         ),
         ("https://m.shein.com/br/Vestido-Midi-p-12345678.html", "12345678"),
         ("olha esse https://br.shein.com/Blazer-p-998877-cat-1727.html amei", "998877"),
+        ("https://br.shein.com/Kit-p-3-Pecas-Conjunto-p-575008614.html", "575008614"),
         # Link de compartilhar do app: o id vem num parâmetro.
         (
             "https://api-shein.shein.com/h5/sharejump/appsharejump?lan=pt&share_type=goods"
@@ -58,6 +61,9 @@ def test_le_o_id_do_produto_no_link(texto: str, esperado: str) -> None:
         "https://shein.top/abc123",
         "meu gosto pra praia",
         "https://notshein.com/Blusa-p-123456.html",
+        # id solto só vale no link de compartilhar do app.
+        "https://br.shein.com/campaigns/promo?id=2030",
+        "https://shein.com@evil.com/Vestido-p-123.html",
     ],
 )
 def test_sem_id_de_produto_da_shein_nao_le_nada(texto: str) -> None:
@@ -179,7 +185,7 @@ async def test_produto_que_a_shein_nao_mostra_responde_sem_guardar(
 
 
 class CatalogoQueCai(CatalogoFalso):
-    async def detalhar(self, goods_id: str) -> Produto | None:
+    async def detalhar(self, goods_id: str) -> ProdutoLido | None:
         self.pedidos.append(goods_id)
         raise httpx.ConnectTimeout("o scraper não respondeu")
 
@@ -379,8 +385,10 @@ async def test_link_curto_sem_destino_ou_com_erro_nao_da_id() -> None:
 class SeguidorFalso:
     def __init__(self, destinos: dict[str, str]) -> None:
         self.destinos = destinos
+        self.pedidos: list[str] = []
 
     async def seguir(self, url: str) -> str | None:
+        self.pedidos.append(url)
         return self.destinos.get(url)
 
 
@@ -421,3 +429,84 @@ async def test_sem_link_a_descricao_continua_obrigatoria(
 
     assert stylist.banco.nomes_das_categorias(CHAT_LIBERADO) == []
     assert resultado(modelo).erro
+
+
+async def test_redirecionamento_para_fora_da_shein_nao_e_seguido() -> None:
+    pedidos: list[str] = []
+    seguidor = _seguidor({CURTO: _para("http://169.254.169.254/latest/meta-data/")}, pedidos)
+
+    assert await seguidor.seguir(CURTO) is None
+    assert pedidos == [CURTO]
+
+
+async def test_redirecionamento_para_pagina_da_shein_sem_id_nao_abre_a_pagina() -> None:
+    pedidos: list[str] = []
+    categoria = "https://br.shein.com/category/Vestidos-sc-00200186.html"
+    seguidor = _seguidor({CURTO: _para(categoria)}, pedidos)
+
+    assert await seguidor.seguir(CURTO) is None
+    assert pedidos == [CURTO]
+
+
+async def test_so_link_curto_e_pedido_e_endereco_invalido_nao_quebra() -> None:
+    pedidos: list[str] = []
+    assert await _seguidor({}, pedidos).seguir(URL_DO_PRODUTO.replace("-p-575008614", "")) is None
+    assert pedidos == []
+    quebrado = _seguidor({CURTO: _para("https://shein.top:99999/x")}, [])
+    assert await quebrado.seguir(CURTO) is None
+
+
+class CorpoQueNaoPodeSerLido(httpx.AsyncByteStream):
+    async def __aiter__(self) -> AsyncIterator[bytes]:
+        raise AssertionError("o corpo da resposta foi lido")
+        yield b""
+
+
+async def test_seguidor_le_so_o_cabecalho() -> None:
+    def responder(pedido: httpx.Request) -> httpx.Response:
+        return httpx.Response(302, headers={"Location": LINK}, stream=CorpoQueNaoPodeSerLido())
+
+    seguidor = links.SeguidorDeLinks(httpx.AsyncClient(transport=httpx.MockTransport(responder)))
+    assert await seguidor.seguir(CURTO) == "575008614"
+
+
+async def test_link_da_shein_sem_id_que_nao_e_curto_nao_chama_o_seguidor(
+    caminho_banco: Path, modelo: ModeloFalso, catalogo: CatalogoFalso
+) -> None:
+    seguidor = SeguidorFalso({})
+    stylist = novo_stylist(caminho_banco, modelo, catalogo=catalogo, seguidor=seguidor)
+    categoria = "https://br.shein.com/category/Vestidos-sc-00200186.html"
+    modelo.turnos = [chamar_com_link(categoria)]
+
+    await stylist.responder(CHAT_LIBERADO, f"{categoria} meu gosto pra festa")
+
+    assert seguidor.pedidos == []
+    assert "não parece link de produto da Shein" in resultado(modelo).texto
+
+
+class BaixadorQueFalhaUmaVez(BaixadorFalso):
+    def __init__(self) -> None:
+        super().__init__()
+        self.falhou = False
+
+    async def baixar(self, url: str) -> Imagem:
+        if not self.falhou:
+            self.falhou = True
+            raise httpx.ConnectError("sem rede")
+        return await super().baixar(url)
+
+
+async def test_foto_que_falhou_tenta_de_novo_sem_chamar_o_scraper_nem_gastar_busca(
+    caminho_banco: Path, modelo: ModeloFalso, catalogo: CatalogoFalso
+) -> None:
+    baixador = BaixadorQueFalhaUmaVez()
+    stylist = novo_stylist(caminho_banco, modelo, catalogo=catalogo, baixador=baixador)
+    modelo.turnos = [chamar_com_link(LINK)]
+    await stylist.responder(CHAT_LIBERADO, f"{LINK} meu gosto pra festa")
+    modelo.turnos = [chamar_com_link(LINK)]
+    await stylist.responder(CHAT_LIBERADO, "tenta de novo")
+
+    assert catalogo.pedidos == ["575008614"]
+    assert stylist.banco.buscas_no_dia(CHAT_LIBERADO, HOJE) == 1
+    visao = stylist.banco.categoria(CHAT_LIBERADO, "festa")
+    assert visao is not None and len(visao.referencias) == 1
