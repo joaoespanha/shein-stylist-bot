@@ -10,6 +10,7 @@ from test_raio_x import item, leitura, pedir_raio_x
 
 from stylist_bot import recorte
 from stylist_bot.carrinho import Foto, Print
+from stylist_bot.imagem import Imagem
 from stylist_bot.stylist import Stylist
 
 VERMELHO = (220, 20, 20)
@@ -200,3 +201,39 @@ def test_print_girado_pelo_exif_e_recortado_de_pe_como_o_modelo_o_ve() -> None:
     assert imagem is not None
     pedaco = abrir(imagem.dados)
     assert pedaco.size == (200, 300) and perto(cor_do_meio(pedaco), VERMELHO)
+
+
+async def test_referencias_de_sinal_forte_vem_antes_dos_recortes_do_carrinho(
+    stylist: Stylist, modelo: ModeloFalso
+) -> None:
+    # Um "amei" antigo: Referência com foto, ligada a um Sinal forte.
+    amada = Imagem("image/jpeg", b"foto que ela amou")
+    referencia_id = stylist.banco.guardar_referencia(CHAT_LIBERADO, "praia", "biquíni", amada)
+    stylist.banco.registrar_sinal(CHAT_LIBERADO, "praia", "forte", "amou", referencia_id)
+    # Depois, um carrinho com 4 peças da praia, cada uma com o seu recorte.
+    caixas = [(50, 50, 249, 349), (300, 50, 499, 349), (50, 600, 249, 899), (300, 600, 499, 899)]
+    cores = [VERMELHO, AZUL, (20, 160, 20), (200, 200, 20)]
+    stylist.guardar_print(CHAT_LIBERADO, print_com_pecas(*zip(caixas, cores, strict=True)))
+    modelo.leituras.append(
+        leitura(
+            [
+                com_foto(item(n, f"Peça {n}", 30, categoria="praia"), 1, x0, y0, x1 + 1, y1 + 1)
+                for n, (x0, y0, x1, y1) in enumerate(caixas, start=1)
+            ]
+        )
+    )
+
+    await pedir_raio_x(stylist)
+
+    # As Sugestões olham as 3 primeiras com imagem; o /meusgostos, as 4.
+    praia = stylist.banco.categoria(CHAT_LIBERADO, "praia", imagens=3)
+    assert praia is not None
+    com_imagem = [r for r in praia.referencias if r.imagem is not None]
+    assert com_imagem[0].imagem == amada
+    # Entre os recortes, os mais recentes primeiro.
+    assert [r.descricao for r in com_imagem[1:]] == [
+        "Do carrinho: Peça 4: descrição de peça 4",
+        "Do carrinho: Peça 3: descrição de peça 3",
+    ]
+    [gosto] = [g for g in stylist.meus_gostos(CHAT_LIBERADO) or [] if g.titulo == "praia"]
+    assert gosto.referencias[0] == amada and len(gosto.referencias) == 4

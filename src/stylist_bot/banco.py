@@ -71,6 +71,7 @@ CREATE TABLE IF NOT EXISTS sinais (
     criado_em TEXT NOT NULL DEFAULT (datetime('now'))
 );
 CREATE INDEX IF NOT EXISTS sinais_por_chat ON sinais (chat_id, id);
+CREATE INDEX IF NOT EXISTS sinais_por_referencia ON sinais (referencia_id);
 CREATE TABLE IF NOT EXISTS imagens_da_conversa (
     id INTEGER PRIMARY KEY AUTOINCREMENT,
     chat_id INTEGER NOT NULL,
@@ -644,8 +645,11 @@ class Banco:
             )
 
     def categoria(self, chat_id: int, nome: str, imagens: int = 3) -> VisaoDaCategoria | None:
-        """Resumo e Referências (as mais recentes primeiro); só as `imagens` primeiras com imagem
-        trazem os bytes, para não encher a chamada do modelo."""
+        """Resumo e Referências; só as `imagens` primeiras com imagem trazem os bytes, para não
+        encher a chamada do modelo. Primeiro as de Sinal forte (o que ela disse, mandou ou amou),
+        depois as de Sinal fraco (os recortes do carrinho, que só mostram intenção): um carrinho
+        cheio não empurra o que ela aprovou para fora das Sugestões e do /meusgostos. Em cada
+        grupo, as mais recentes primeiro."""
         linha = self._conexao.execute(
             "SELECT id, resumo FROM categorias WHERE chat_id = ? AND nome = ?", (chat_id, nome)
         ).fetchone()
@@ -655,8 +659,11 @@ class Banco:
         referencias: list[Referencia] = []
         com_imagem = 0
         for descricao, media_type, dados in self._conexao.execute(
-            """SELECT descricao, media_type, imagem FROM referencias
-            WHERE categoria_id = ? ORDER BY id DESC""",
+            """SELECT r.descricao, r.media_type, r.imagem FROM referencias r
+            WHERE r.categoria_id = ?
+            ORDER BY EXISTS (
+                SELECT 1 FROM sinais s WHERE s.referencia_id = r.id AND s.forca = 'fraco'
+            ), r.id DESC""",
             (categoria_id,),
         ):
             imagem = None
