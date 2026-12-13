@@ -60,7 +60,7 @@ async def test_primeiro_raio_x_manda_a_leitura_de_estilo_e_os_itens_viram_sinais
         assert "Sinal fraco mostra intenção" in chamada.system
     praia = stylist.banco.categoria(CHAT_LIBERADO, "praia")
     assert praia is not None and praia.resumo.startswith("resumo")
-    # Sinal do carrinho é só texto: nenhuma Referência nasce dele.
+    # Sem a foto do item nos prints, o Sinal do carrinho é só texto: nenhuma Referência.
     assert praia.referencias == []
 
 

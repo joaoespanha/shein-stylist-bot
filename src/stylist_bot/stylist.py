@@ -16,6 +16,7 @@ from stylist_bot import (
     perfil,
     raio_x,
     reacoes,
+    recorte,
     sugestoes,
 )
 from stylist_bot.banco import Banco, MoodboardEnviado, Papel, Reacao
@@ -184,7 +185,7 @@ class Stylist:
         aliquota = raio_x.aliquota_icms(perfil_no_prompt.perfil_global.get("estado"))
         mensagens = [remover_emoji(raio_x.escrever(leitura, await self.cambio.dolar(), aliquota))]
         if leitura.itens:
-            mensagens += await self._depois_do_raio_x(chat_id, leitura)
+            mensagens += await self._depois_do_raio_x(chat_id, leitura, prints)
         # Entra na conversa, para ela poder perguntar sobre o Raio-X (e responder a pergunta de
         # Categoria) depois. Numa mensagem só, para a conversa não ter duas seguidas da stylist.
         self.banco.guardar_mensagem(
@@ -193,13 +194,18 @@ class Stylist:
         self.banco.guardar_mensagem(chat_id, "assistant", "\n\n".join(mensagens))
         return mensagens
 
-    async def _depois_do_raio_x(self, chat_id: int, leitura: raio_x.Leitura) -> list[str]:
-        """Grava no Perfil os itens que ficaram e escreve a segunda mensagem: a Leitura de
-        estilo, só no primeiro Raio-X dela, e as linhas do que foi gravado de fato."""
+    async def _depois_do_raio_x(
+        self, chat_id: int, leitura: raio_x.Leitura, prints: list[Print]
+    ) -> list[str]:
+        """Grava no Perfil os itens que ficaram, com o recorte da foto de cada um, e escreve a
+        segunda mensagem: a Leitura de estilo, só no primeiro Raio-X dela, e as linhas do que
+        foi gravado de fato."""
         no_perfil = perfil.CarrinhoNoPerfil()
         try:
+            mantidos = leitura.mantidos()
+            recortes = {i.numero: r for i in mantidos if (r := recorte.recortar(prints, i.foto))}
             no_perfil = await perfil.alimentar_com_o_carrinho(
-                self.banco, self.modelo, chat_id, leitura.mantidos()
+                self.banco, self.modelo, chat_id, mantidos, recortes
             )
         except Exception:
             # O Raio-X já está pronto: sai sem as linhas do que seria gravado.

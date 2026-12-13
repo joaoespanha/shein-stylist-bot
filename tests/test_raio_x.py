@@ -41,6 +41,8 @@ def item(
         "tipo_de_peca": tipo_de_peca,
         "descricao": descricao or f"descrição de {nome.lower()}",
         "categoria": categoria,
+        # Sem foto: o print 0 não existe. Ver test_recorte_do_carrinho.
+        "foto": {"print": 0, "esquerda": 0, "topo": 0, "direita": 0, "base": 0},
     }
 
 

@@ -17,7 +17,9 @@ from anthropic.types.beta import (
     BetaTextBlockParam,
     BetaToolParam,
 )
+from PIL import UnidentifiedImageError
 
+from stylist_bot import recorte
 from stylist_bot.banco import Banco
 from stylist_bot.carrinho import Print
 from stylist_bot.ferramentas import ChamadaDeFerramenta, Ferramenta, Passo, Turno
@@ -159,7 +161,12 @@ class Claude:
     async def responder_em_json(
         self, system: str, pedido: str, prints: list[Print], esquema: dict[str, object]
     ) -> str:
-        conteudo: list[BetaContentBlockParam] = [_bloco_de_imagem(p) for p in prints]
+        # Numerados, para o modelo dizer em que print está a foto de cada item, e com o
+        # tamanho em que ele os vê, que é o das caixas que ele devolve (ver `recorte`).
+        conteudo: list[BetaContentBlockParam] = []
+        for n, print_ in enumerate(prints, start=1):
+            conteudo.append({"type": "text", "text": f"Print {n}{_tamanho_visto(print_)}:"})
+            conteudo.append(_bloco_de_imagem(print_))
         conteudo.append({"type": "text", "text": pedido})
         try:
             resposta = await self._cliente.beta.messages.create(
@@ -243,6 +250,15 @@ def _bloco_de_imagem(imagem: Imagem) -> BetaImageBlockParam:
             "data": base64.standard_b64encode(imagem.dados).decode("ascii"),
         },
     }
+
+
+def _tamanho_visto(print_: Print) -> str:
+    """ " (LxA px)" com o tamanho a que a API reduz o print; vazio se ele não abre."""
+    try:
+        largura, altura = recorte.tamanho_visto(*recorte.abrir(print_).size)
+    except (UnidentifiedImageError, OSError):
+        return ""
+    return f" ({largura}x{altura} px)"
 
 
 def _mensagens_do_passo(passo: Passo) -> list[BetaMessageParam]:

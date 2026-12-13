@@ -146,9 +146,15 @@ class CarrinhoNoPerfil:
 
 
 async def alimentar_com_o_carrinho(
-    banco: Banco, modelo: ModeloDoResumo, chat_id: int, itens: list[Item]
+    banco: Banco,
+    modelo: ModeloDoResumo,
+    chat_id: int,
+    itens: list[Item],
+    recortes: dict[int, Imagem],
 ) -> CarrinhoNoPerfil:
-    """Os itens que ficaram no Raio-X viram Sinais fracos (só texto) e reescrevem os Resumos.
+    """Os itens que ficaram no Raio-X viram Sinais fracos e reescrevem os Resumos. Um item
+    com recorte (pelo número, em `recortes`) vira também uma Referência com a foto dele; sem
+    recorte, o Sinal é só texto.
 
     As perguntas de Categoria de um Raio-X anterior saem: os Sinais delas ficam sem
     Categoria, e só as perguntas deste Raio-X ficam abertas."""
@@ -174,14 +180,29 @@ async def alimentar_com_o_carrinho(
             if pergunta is not None:
                 # A mesma regra do gosto declarado: nome parecido só junta se ela confirmar.
                 sinal_id = banco.registrar_sinal(chat_id, None, "fraco", motivo)
-                banco.guardar_pendencia(chat_id, sinal_id, pergunta.sugerida, pergunta.parecida)
+                banco.guardar_pendencia(
+                    chat_id,
+                    sinal_id,
+                    pergunta.sugerida,
+                    pergunta.parecida,
+                    _referencia_do_item(item),
+                    recortes.get(item.numero),
+                )
                 pendencias.setdefault(pergunta, []).append(item.numero)
                 continue
             if (feita := categoria_parecida(nome, novas)) is not None:
                 nome = feita
             else:
                 novas.append(nome)
-        banco.registrar_sinal(chat_id, nome, "fraco", motivo)
+        referencia_id = None
+        recorte = recortes.get(item.numero)
+        # A mesma foto já guardada na Categoria não vira outra Referência (só pega bytes
+        # iguais: a caixa do modelo varia uns pixels de um Raio-X para outro).
+        if recorte is not None and not banco.tem_referencia_com_imagem(chat_id, nome, recorte):
+            referencia_id = banco.guardar_referencia(
+                chat_id, nome, _referencia_do_item(item), recorte
+            )
+        banco.registrar_sinal(chat_id, nome, "fraco", motivo, referencia_id)
         categorias.setdefault(nome, []).append(item.numero)
     # Uma reescrita por Categoria, todas ao mesmo tempo: cada uma mexe só no seu Resumo.
     await asyncio.gather(*(reescrever_resumo(banco, modelo, chat_id, c) for c in categorias))
@@ -223,6 +244,11 @@ def _motivo_do_item(item: Item) -> str:
     tamanho = f" ({item.tamanho})" if item.tamanho else ""
     descricao = f": {item.descricao}" if item.descricao else ""
     return f"No carrinho, ela quer comprar (passou pelo Raio-X): {item.nome}{tamanho}{descricao}"
+
+
+def _referencia_do_item(item: Item) -> str:
+    descricao = f": {item.descricao}" if item.descricao else ""
+    return f"Do carrinho: {item.nome}{descricao}"
 
 
 GUARDAR_REFERENCIA = Ferramenta(

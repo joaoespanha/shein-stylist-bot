@@ -14,6 +14,7 @@ from stylist_bot.carrinho import (
     LIMITE_DE_ISENCAO_USD,
     Cotacao,
     Estimativa,
+    Foto,
     Item,
     dividir,
     estimar,
@@ -33,7 +34,11 @@ aparece. vendedor_nacional: true só se o print indicar que o item sai do Brasil
 singular, ex.: vestido, calça, sandália (não rasteirinha). descricao: uma frase curta \
 da peça (cor, estampa, modelagem, tecido). categoria: a Categoria de gosto em que a \
 peça cabe, uma ocasião ("praia") ou um tipo de peça ("vestido de festa"); se uma \
-Categoria que ela já tem serve, use o nome exato dela.
+Categoria que ela já tem serve, use o nome exato dela. foto: onde está a foto da peça \
+(só a imagem do produto, sem texto nem preço): print é o número do print (os prints vêm \
+numerados a partir de 1) e esquerda, topo, direita, base são a caixa em pixels desse \
+print, com (0, 0) no canto de cima à esquerda. Se a peça aparece em dois prints, escolha \
+o print em que a foto aparece inteira. Se a foto não aparece, print 0 e a caixa toda 0.
 - frete: o frete em reais, se aparecer no print; senão 0.
 - repetidos: grupos de itens iguais ou que cumprem a mesma função, com um comentário \
 curto de qual manter.
@@ -74,6 +79,13 @@ ESQUEMA = _objeto(
             tipo_de_peca={"type": "string"},
             descricao={"type": "string"},
             categoria={"type": "string"},
+            foto=_objeto(
+                print={"type": "integer"},
+                esquerda={"type": "number"},
+                topo={"type": "number"},
+                direita={"type": "number"},
+                base={"type": "number"},
+            ),
         ),
     },
     frete={"type": "number"},
@@ -167,6 +179,7 @@ def ler(bruta: str) -> Leitura:
                 tipo_de_peca=str(i["tipo_de_peca"]).strip(),
                 descricao=str(i["descricao"]).strip(),
                 categoria=str(i["categoria"]).strip(),
+                foto=_foto(i["foto"]),
             )
             for i in dados["itens"]
         ]
@@ -198,6 +211,19 @@ def ler(bruta: str) -> Leitura:
         )
     except (ValueError, KeyError, TypeError, ArithmeticError) as erro:
         raise LeituraInvalida(bruta[:200]) from erro
+
+
+def _foto(dados: Any) -> Foto | None:
+    """Print 0 é o modelo dizendo que não viu a foto; um print que não existe, o recorte
+    descarta."""
+    foto = Foto(
+        print=int(dados["print"]),
+        esquerda=float(dados["esquerda"]),
+        topo=float(dados["topo"]),
+        direita=float(dados["direita"]),
+        base=float(dados["base"]),
+    )
+    return foto if foto.print > 0 else None
 
 
 def aliquota_icms(estado: str | None) -> Decimal:

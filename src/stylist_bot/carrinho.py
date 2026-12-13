@@ -27,6 +27,18 @@ class Cotacao:
 
 
 @dataclass(frozen=True)
+class Foto:
+    """Onde está a foto de um item: o print (a partir de 1) e a caixa, em pixels do print
+    como o modelo o vê (ver `recorte.tamanho_visto`)."""
+
+    print: int
+    esquerda: float
+    topo: float
+    direita: float
+    base: float
+
+
+@dataclass(frozen=True)
 class Item:
     numero: int
     nome: str
@@ -39,6 +51,8 @@ class Item:
     """Cor, modelagem, tecido: o texto do Sinal fraco que o item vira."""
     categoria: str = ""
     """A Categoria deduzida pelo Raio-X; vazia se ela não deduziu nenhuma."""
+    foto: Foto | None = None
+    """Onde o modelo viu a foto da peça; None se ela não aparece nos prints."""
 
 
 @dataclass(frozen=True)
