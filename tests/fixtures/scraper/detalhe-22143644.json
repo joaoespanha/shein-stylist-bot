@@ -1,0 +1,529 @@
+[
+  {
+    "rowType": "product",
+    "type": "productDetail",
+    "source": "shein",
+    "mode": "productDetail",
+    "region": "br",
+    "host": "br.shein.com",
+    "currency": "BRL",
+    "goodsId": "22143644",
+    "id": "22143644",
+    "goodsSn": "sm2307315995736529",
+    "productRelationId": "m23041311571",
+    "title": "ResortEase Loose Fit Men's Solid Color Button-Up Short Sleeve Casual Shirt, Holiday",
+    "url": "https://br.shein.com/ResortEase-Loose-Fit-Men-s-Solid-Color-Button-Up-Short-Sleeve-Casual-Shirt-Holiday-p-22143644.html",
+    "productUrl": "https://br.shein.com/ResortEase-Loose-Fit-Men-s-Solid-Color-Button-Up-Short-Sleeve-Casual-Shirt-Holiday-p-22143644.html",
+    "image": "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/fc6523b2443d0fad76dba8fe4257162b95f41deae0e80c6d18942c3f939ebb8f_thumbnail_405x552.jpg",
+    "images": [
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/fc6523b2443d0fad76dba8fe4257162b95f41deae0e80c6d18942c3f939ebb8f_thumbnail_405x552.jpg",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/fc6523b2443d0fad76dba8fe4257162b95f41deae0e80c6d18942c3f939ebb8f.jpg",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/fc6523b2443d0fad76dba8fe4257162b95f41deae0e80c6d18942c3f939ebb8f_thumbnail_750x999.webp",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/e7b075fca3b770a9b2446e7b07039bb8f41abb7db1cfd103f29abea035b572b3_thumbnail_750x999.webp",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/faedbffe51d27a4dbc6f72df41ebe4a4cc57fe15c7b7f774ef268c23aa47dd82_thumbnail_750x999.webp",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/cf27ecfeae187e1eb9ce2839b425aee91eaceffe2723ee5e28fe03d52aa010a6_thumbnail_750x999.webp",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/ff38fbb615a0b092daf7633560930296fd2312bab3993dae02c0c99a8d83ed84_thumbnail_750x999.webp",
+      "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/9d630f9c6c0515ea91771c7817f51f59f6a1468b3ce2636bf12ecc81b4b1947d_thumbnail_750x999.webp"
+    ],
+    "imageCount": 8,
+    "catId": "1979",
+    "cateName": "Men Tops",
+    "stock": 20,
+    "isOnSale": 1,
+    "price": 89.35,
+    "salePrice": 89.35,
+    "retailPrice": 89.35,
+    "usdSalePrice": 15.66,
+    "usdRetailPrice": 15.66,
+    "priceLocal": 89.35,
+    "priceUsd": 15.66,
+    "discountPercent": null,
+    "mallInfo": {
+      "stock": "20",
+      "retailPrice": {
+        "amount": "89.35",
+        "amountWithSymbol": "R$89,35",
+        "usdAmount": "15.66",
+        "usdAmountWithSymbol": "$15.66",
+        "priceShowStyle": "89"
+      },
+      "salePrice": {
+        "amount": "89.35",
+        "amountWithSymbol": "R$89,35",
+        "usdAmount": "15.66",
+        "usdAmountWithSymbol": "$15.66",
+        "priceShowStyle": "89"
+      },
+      "unitSalePrice": null,
+      "unit": null,
+      "ppuUnit": null,
+      "ppuSalePrice": null,
+      "ppuShowPrice": null,
+      "discountPrice": {
+        "amount": "0.00",
+        "amountWithSymbol": "R$0,00",
+        "usdAmount": "0.00",
+        "usdAmountWithSymbol": "$0.00",
+        "priceShowStyle": "0"
+      },
+      "vipDiscountPrice": null,
+      "mallDescription": [
+        "The item will be shipped from ",
+        "mall",
+        ". Different shipping malls will have different freight rates, timeliness and activities."
+      ],
+      "mall_code": "1",
+      "mall_name": "mall",
+      "mall_sort": "1",
+      "unit_discount": "0",
+      "retail_discount_price": {
+        "amount": "0.00",
+        "amountWithSymbol": "R$0,00",
+        "usdAmount": "0.00",
+        "usdAmountWithSymbol": "$0.00",
+        "priceShowStyle": "0"
+      }
+    },
+    "colors": [
+      {
+        "goodsId": "22143644",
+        "attrValue": "White",
+        "colorImage": "https://img.ltwebstatic.com/v4/j/dps/PS202612108189/2484b3e3022a40b97264d9cc364fc643ec15dac8780e35b39fdf0896249b4a88_square.jpg"
+      },
+      {
+        "goodsId": "22143663",
+        "attrValue": "Black",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2024/03/30/f6/17117663156863b35af4d8878089f5fb7f8443b682.jpg"
+      },
+      {
+        "goodsId": "30901200",
+        "attrValue": "Blue",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2024/03/04/9b/170953798442dc441d48605ecf75d31b2af2e9647c.jpg"
+      },
+      {
+        "goodsId": "38575947",
+        "attrValue": "Blue",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2024/07/12/a4/172077650169cb3f6ff2153fd89e5fc7cd15e69c41.jpg"
+      },
+      {
+        "goodsId": "34990826",
+        "attrValue": "Brown",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2024/05/13/58/1715584351f98cda91387e5769034c8fb935c1e91e.jpg"
+      },
+      {
+        "goodsId": "27459889",
+        "attrValue": "Dark Grey",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2024/06/03/0e/17173828430f30f9d77da7bab0a0116c4e7e37ca3b.jpg"
+      },
+      {
+        "goodsId": "30909707",
+        "attrValue": "Rusty Rose",
+        "colorImage": "http://img.ltwebstatic.com/v4/j/pi/2026/06/01/3c/1780322271cac34f95e8e0fe815ed345cb1f6850c3.jpg"
+      },
+      {
+        "goodsId": "30909704",
+        "attrValue": "Burnt Orange",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2024/03/04/a2/1709537921542187dfbeddcc48cbaaa59b0df27586.jpg"
+      },
+      {
+        "goodsId": "26805770",
+        "attrValue": "Baby Blue",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2023/11/23/6d/1700741494bbf1c7bbe048339545c27314887da7a1.jpg"
+      },
+      {
+        "goodsId": "26803400",
+        "attrValue": "Mauve Purple",
+        "colorImage": "http://img.ltwebstatic.com/images3_pi/2023/11/23/ba/170074149026ac38ad2258b5a523f482cb4478e61d.jpg"
+      }
+    ],
+    "colorCount": 10,
+    "skuList": [
+      {
+        "skuCode": "I34az8prr8pg",
+        "stock": "20",
+        "price": 89.35,
+        "usdPrice": 15.66,
+        "size": "L",
+        "skuSaleAttr": [
+          {
+            "attr_id": "87",
+            "attr_name": "Size",
+            "attr_name_en": "Size",
+            "attr_value_id": "387",
+            "attr_value_name": "L",
+            "attr_value_name_en": "L",
+            "attr_desc": "",
+            "attr_image": ""
+          }
+        ],
+        "mallStock": [
+          {
+            "skuLargeShip": 0,
+            "mall_code": "1",
+            "mall_code_sort": null,
+            "stock": "20",
+            "isSupportQuickShip": false
+          }
+        ],
+        "isSupportQuickShip": false,
+        "isLocalProduct": false
+      },
+      {
+        "skuCode": "I34az8prvlgk",
+        "stock": "20",
+        "price": 89.35,
+        "usdPrice": 15.66,
+        "size": "S",
+        "skuSaleAttr": [
+          {
+            "attr_id": "87",
+            "attr_name": "Size",
+            "attr_name_en": "Size",
+            "attr_value_id": "568",
+            "attr_value_name": "S",
+            "attr_value_name_en": "S",
+            "attr_desc": "",
+            "attr_image": ""
+          }
+        ],
+        "mallStock": [
+          {
+            "skuLargeShip": 0,
+            "mall_code": "1",
+            "mall_code_sort": null,
+            "stock": "20",
+            "isSupportQuickShip": false
+          }
+        ],
+        "isSupportQuickShip": false,
+        "isLocalProduct": false
+      },
+      {
+        "skuCode": "I34az8prp1pt",
+        "stock": "20",
+        "price": 89.35,
+        "usdPrice": 15.66,
+        "size": "XL",
+        "skuSaleAttr": [
+          {
+            "attr_id": "87",
+            "attr_name": "Size",
+            "attr_name_en": "Size",
+            "attr_value_id": "754",
+            "attr_value_name": "XL",
+            "attr_value_name_en": "XL",
+            "attr_desc": "",
+            "attr_image": ""
+          }
+        ],
+        "mallStock": [
+          {
+            "skuLargeShip": 0,
+            "mall_code": "1",
+            "mall_code_sort": null,
+            "stock": "20",
+            "isSupportQuickShip": false
+          }
+        ],
+        "isSupportQuickShip": false,
+        "isLocalProduct": false
+      },
+      {
+        "skuCode": "I34az8prmntd",
+        "stock": "20",
+        "price": 89.35,
+        "usdPrice": 15.66,
+        "size": "XXL",
+        "skuSaleAttr": [
+          {
+            "attr_id": "87",
+            "attr_name": "Size",
+            "attr_name_en": "Size",
+            "attr_value_id": "756",
+            "attr_value_name": "XXL",
+            "attr_value_name_en": "XXL",
+            "attr_desc": "",
+            "attr_image": ""
+          }
+        ],
+        "mallStock": [
+          {
+            "skuLargeShip": 0,
+            "mall_code": "1",
+            "mall_code_sort": null,
+            "stock": "20",
+            "isSupportQuickShip": false
+          }
+        ],
+        "isSupportQuickShip": false,
+        "isLocalProduct": false
+      },
+      {
+        "skuCode": "I34az8prteve",
+        "stock": "20",
+        "price": 89.35,
+        "usdPrice": 15.66,
+        "size": "M",
+        "skuSaleAttr": [
+          {
+            "attr_id": "87",
+            "attr_name": "Size",
+            "attr_name_en": "Size",
+            "attr_value_id": "417",
+            "attr_value_name": "M",
+            "attr_value_name_en": "M",
+            "attr_desc": "",
+            "attr_image": ""
+          }
+        ],
+        "mallStock": [
+          {
+            "skuLargeShip": 0,
+            "mall_code": "1",
+            "mall_code_sort": null,
+            "stock": "20",
+            "isSupportQuickShip": false
+          }
+        ],
+        "isSupportQuickShip": false,
+        "isLocalProduct": false
+      },
+      {
+        "skuCode": "I1mv531rzxbalo",
+        "stock": "20",
+        "price": 89.35,
+        "usdPrice": 15.66,
+        "size": "XS",
+        "skuSaleAttr": [
+          {
+            "attr_id": "87",
+            "attr_name": "Size",
+            "attr_name_en": "Size",
+            "attr_value_id": "755",
+            "attr_value_name": "XS",
+            "attr_value_name_en": "XS",
+            "attr_desc": "",
+            "attr_image": ""
+          }
+        ],
+        "mallStock": [
+          {
+            "skuLargeShip": 0,
+            "mall_code": "1",
+            "mall_code_sort": null,
+            "stock": "20",
+            "isSupportQuickShip": false
+          }
+        ],
+        "isSupportQuickShip": false,
+        "isLocalProduct": false
+      }
+    ],
+    "skuCount": 6,
+    "sizeAttrs": [
+      {
+        "attrId": "87",
+        "attrName": "Size",
+        "attrValueId": "755",
+        "value": "XS"
+      },
+      {
+        "attrId": "87",
+        "attrName": "Size",
+        "attrValueId": "568",
+        "value": "S"
+      },
+      {
+        "attrId": "87",
+        "attrName": "Size",
+        "attrValueId": "417",
+        "value": "M"
+      },
+      {
+        "attrId": "87",
+        "attrName": "Size",
+        "attrValueId": "387",
+        "value": "L"
+      },
+      {
+        "attrId": "87",
+        "attrName": "Size",
+        "attrValueId": "754",
+        "value": "XL"
+      },
+      {
+        "attrId": "87",
+        "attrName": "Size",
+        "attrValueId": "756",
+        "value": "XXL"
+      }
+    ],
+    "sizeAttrsCount": 6,
+    "modelsInfo": null,
+    "productDescriptionInfo": {
+      "productDetails": [
+        {
+          "attrName": "Fabric quality features",
+          "attrValue": "Dimensional Stability"
+        },
+        {
+          "attrName": "Details",
+          "attrValue": "Button"
+        },
+        {
+          "attrName": "Pattern Type",
+          "attrValue": "Plain"
+        },
+        {
+          "attrName": "Placket",
+          "attrValue": "Single Breasted"
+        },
+        {
+          "attrName": "Sleeve Type",
+          "attrValue": "Regular Sleeve"
+        },
+        {
+          "attrName": "Style",
+          "attrValue": "Casual - Minimalist Style"
+        },
+        {
+          "attrName": "Type",
+          "attrValue": "Casual Shirts"
+        },
+        {
+          "attrName": "Hem Shaped",
+          "attrValue": "Regular"
+        },
+        {
+          "attrName": "Ideal for",
+          "attrValue": "conventional"
+        },
+        {
+          "attrName": "Scenes",
+          "attrValue": "Daily"
+        },
+        {
+          "attrName": "Color",
+          "attrValue": "White"
+        },
+        {
+          "attrName": "Neckline",
+          "attrValue": "Shirt Collar"
+        },
+        {
+          "attrName": "Sleeve Length",
+          "attrValue": "Short Sleeve"
+        },
+        {
+          "attrName": "Fit Type",
+          "attrValue": "Regular Fit"
+        },
+        {
+          "attrName": "Length",
+          "attrValue": "Regular"
+        },
+        {
+          "attrName": "Material",
+          "attrValue": "Fabric"
+        },
+        {
+          "attrName": "Composition",
+          "attrValue": "100% Polyester"
+        },
+        {
+          "attrName": "Care Instructions",
+          "attrValue": "Machine wash or professional dry clean"
+        },
+        {
+          "attrName": "Sheer",
+          "attrValue": "No"
+        },
+        {
+          "attrName": "Fabric Elasticity",
+          "attrValue": "Non-Stretch"
+        },
+        {
+          "attrName": "Body",
+          "attrValue": "Unlined"
+        }
+      ],
+      "materialDetails": [
+        {
+          "attrName": "Material: ",
+          "attrValue": "Fabric"
+        },
+        {
+          "attrName": "Composition: ",
+          "attrValue": "Outer: 100% Polyester"
+        },
+        {
+          "attrName": "Wash Care: ",
+          "attrValue": "Machine wash or professional dry clean"
+        }
+      ]
+    },
+    "brand": "Manfinity",
+    "seller": "ResortEase",
+    "storeCode": "5424514479",
+    "mallCode": "1",
+    "sellerId": "2618980",
+    "storeProductsNum": 92,
+    "storeLogo": "https://img.ltwebstatic.com/v4/j/psrm/2025/05/07/78/174658550477c1770ae390d839be0dd48525105ef3.jpg",
+    "inStock": true,
+    "soldOut": false,
+    "availability": "InStock",
+    "videoUrl": null,
+    "enriched": true,
+    "reviewCount": null,
+    "scrapedAt": "2026-12-13T02:54:11.712691+00:00",
+    "sourceSurface": "app-pdp",
+    "phones": [],
+    "emails": [],
+    "address": {
+      "street": null,
+      "unit": null,
+      "locality": null,
+      "region": null,
+      "postalCode": null,
+      "country": null,
+      "full": null
+    },
+    "geo": {
+      "lat": null,
+      "lng": null
+    },
+    "person": null,
+    "org": null,
+    "web": {
+      "website": null,
+      "socials": [
+        "https://www.instagram.com/sheinofficial",
+        "https://www.twitter.com/sheinofficial",
+        "https://www.pinterest.com/sheinofficial",
+        "https://www.tiktok.com/@shein_official",
+        "https://www.facebook.com/messages/t/121041328593190"
+      ]
+    },
+    "leadSource": "contact",
+    "leadReveal": "visible",
+    "leadAbsences": {
+      "person": "not_verified (no business contact names anywhere on the site in the 2026-08-30 recon; review authors are consumers, not business contacts)",
+      "geo": "not_verified (no geographic or coordinate fields on the site in the 2026-08-30 recon)",
+      "productSellerContact": "not_verified (product-level seller contacts: SHEIN sells first-party per the 2026-08-30 recon; platform contacts are in phones and emails)",
+      "phones": "not_verified (phones not checked for this market in the 2026-08-30 recon; nothing is inferred)",
+      "emails": "not_verified (emails not checked for this market in the 2026-08-30 recon; nothing is inferred)",
+      "address": "not_verified (address not checked for this market in the 2026-08-30 recon; nothing is inferred)",
+      "org": "not_verified (org not checked for this market in the 2026-08-30 recon; nothing is inferred)"
+    },
+    "productLeadNote": "not_verified (product-level seller contacts: SHEIN sells first-party, so product and store pages have no phone, email, address or contact person fields, and the site has no reveal controls, revealControls=[]; the contacts on this row are SHEIN platform customer-service and legal details, not seller contacts; source: 2026-08-30 recon)",
+    "platformProfile": {
+      "sourceDate": "2026-08-30",
+      "verified": {
+        "phones": false,
+        "emails": false,
+        "address": false,
+        "org": false
+      }
+    }
+  }
+]

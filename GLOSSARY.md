@@ -61,7 +61,7 @@ Um produto real da Shein, disponível no Tamanho habitual da Usuária, que o bot
 _Avoid_: recomendação, resultado, produto
 
 **Busca**:
-Uma consulta ao scraper da Shein feita pelo bot para achar Sugestões, já filtrada pelo Tamanho habitual e pelo orçamento. Cada Usuária tem até 8 por dia.
+Uma consulta ao scraper da Shein feita pelo bot: para achar Sugestões, já filtrada pelo Tamanho habitual e pelo orçamento, ou para abrir um link de produto que a Usuária colou. Cada Usuária tem até 8 por dia; um link já aberto antes não gasta outra.
 _Avoid_: pesquisa, consulta, scraping
 
 **Nota**:

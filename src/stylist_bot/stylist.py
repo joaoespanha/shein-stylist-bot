@@ -7,7 +7,16 @@ from collections.abc import Awaitable, Callable
 from datetime import date
 from typing import Protocol, TypedDict
 
-from stylist_bot import cartela, coloracao, meus_gostos, perfil, raio_x, reacoes, sugestoes
+from stylist_bot import (
+    cartela,
+    coloracao,
+    links,
+    meus_gostos,
+    perfil,
+    raio_x,
+    reacoes,
+    sugestoes,
+)
 from stylist_bot.banco import Banco, MoodboardEnviado, Papel, Reacao
 from stylist_bot.carrinho import Cotacao, Print
 from stylist_bot.emoji import remover_emoji
@@ -114,6 +123,8 @@ class Stylist:
         vitrine: Vitrine | None = None,
         baixador: Baixador | None = None,
         hoje: Callable[[], date] = hoje_no_brasil,
+        catalogo: links.Catalogo | None = None,
+        seguidor: links.Seguidor | None = None,
     ) -> None:
         self.liberados = liberados
         self.banco = banco
@@ -125,6 +136,10 @@ class Stylist:
         """Sem vitrine (sem APIFY_TOKEN), o bot conversa mas não faz Busca."""
         self.baixador = baixador
         self.hoje = hoje
+        self.catalogo = catalogo
+        """Sem catálogo (sem APIFY_TOKEN), o bot não abre links da Shein."""
+        self.seguidor = seguidor
+        """Segue os links curtos do app até o id do produto; sem ele, só links com o id."""
 
     def liberado(self, chat_id: int) -> bool:
         """Só chats liberados são Usuárias."""
@@ -383,7 +398,14 @@ class Stylist:
     ) -> Caixa:
         """Uma Caixa por mensagem: cada executor captura o contexto desta mensagem."""
         caixa = Caixa()
-        perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens)
+        abrir_link = (
+            links.abridor(
+                self.banco, self.catalogo, self.baixador, chat_id, self.hoje, self.seguidor
+            )
+            if self.catalogo is not None and self.baixador is not None
+            else None
+        )
+        perfil.registrar_ferramentas(caixa, self.banco, self.modelo, chat_id, imagens, abrir_link)
         # A Reação em texto só faz sentido com um Moodboard que ela já viu: o que respondeu ou
         # um já enviado. Um Moodboard da Busca desta mesma mensagem ela ainda não viu.
         if respondido is not None or self.banco.tem_moodboard_enviado(chat_id):

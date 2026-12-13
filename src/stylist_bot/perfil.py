@@ -5,10 +5,11 @@ import difflib
 import logging
 import unicodedata
 from collections import Counter
+from collections.abc import Awaitable, Callable
 from dataclasses import dataclass, field, replace
 from typing import Any, Protocol
 
-from stylist_bot.banco import Banco, Forca, Pendencia
+from stylist_bot.banco import Banco, Forca, Pendencia, ProdutoDoLink
 from stylist_bot.carrinho import Item
 from stylist_bot.ferramentas import Caixa, Ferramenta, Resultado
 from stylist_bot.imagem import Imagem
@@ -35,6 +36,17 @@ CAMPOS_DO_PERFIL_GLOBAL = ("tamanho habitual", "evita", "cartela", "estado")
 
 TAMANHOS_SEM_NUMERO = {"unico", "u", "tamanho unico", "one size", "os"}
 """Já normalizados: "Único" não diz nada do Tamanho habitual dela."""
+
+
+AbrirLink = Callable[[str], Awaitable[ProdutoDoLink | str]]
+"""Abre um link da Shein colado pela Usuária: o produto com a foto, ou o motivo de não ter
+aberto, em texto para o modelo contar a ela (ver `links.abridor`)."""
+
+
+SEM_SCRAPER = (
+    "Nada foi guardado: não consigo abrir links da Shein agora. Peça a ela um print da peça, ou "
+    "que descreva a peça para guardar só em texto."
+)
 
 
 class ModeloDoResumo(Protocol):
@@ -217,9 +229,12 @@ GUARDAR_REFERENCIA = Ferramenta(
     nome="guardar_referencia",
     descricao=(
         "Guarda uma Referência do gosto da Usuária numa Categoria, quando ela diz que algo é o "
-        "gosto dela pra X. Registra um Sinal forte e reescreve o Resumo da Categoria. Se ela não "
-        "disse a Categoria, deduza e confirme com ela antes de chamar. Se a resposta disser que "
-        "existe uma Categoria parecida, pergunte a ela se junta antes de chamar de novo."
+        "gosto dela pra X ou cola um link de produto da Shein (com ou sem dizer a Categoria). "
+        "Registra um Sinal forte e reescreve o Resumo da Categoria. Com link_da_shein, a "
+        "ferramenta abre o produto e guarda a foto e o título dele (gasta uma das 8 Buscas do "
+        "dia; o mesmo link de novo não gasta). Se ela não disse a Categoria, deduza e confirme "
+        "com ela antes de chamar. Se a resposta disser que existe uma Categoria parecida, "
+        "pergunte a ela se junta antes de chamar de novo."
     ),
     esquema={
         "type": "object",
@@ -227,11 +242,16 @@ GUARDAR_REFERENCIA = Ferramenta(
             "categoria": {"type": "string", "description": "Nome da Categoria, nas palavras dela."},
             "descricao": {
                 "type": "string",
-                "description": "Descrição da peça ou do visual: cor, modelagem, tecido, clima.",
+                "description": "Descrição da peça ou do visual: cor, modelagem, tecido, clima. "
+                "Com link_da_shein, opcional: só o que ela disse da peça.",
             },
             "usar_ultima_imagem": {
                 "type": "boolean",
                 "description": "true se a Referência é a última foto (ou álbum) que ela mandou.",
+            },
+            "link_da_shein": {
+                "type": "string",
+                "description": "O link de produto da Shein que ela colou, como veio.",
             },
             "confirmou_categoria_nova": {
                 "type": "boolean",
@@ -239,7 +259,7 @@ GUARDAR_REFERENCIA = Ferramenta(
                 "parecida.",
             },
         },
-        "required": ["categoria", "descricao", "usar_ultima_imagem"],
+        "required": ["categoria", "usar_ultima_imagem"],
     },
 )
 
@@ -318,13 +338,16 @@ def registrar_ferramentas(
     modelo: ModeloDoResumo,
     chat_id: int,
     imagens_da_mensagem: list[Imagem],
+    abrir_link: AbrirLink | None = None,
 ) -> None:
-    """Põe na Caixa desta mensagem as ferramentas do Perfil, presas a esta Usuária."""
+    """Põe na Caixa desta mensagem as ferramentas do Perfil, presas a esta Usuária. Sem
+    `abrir_link` (sem scraper), um link da Shein não é aberto."""
 
     async def guardar_referencia(argumentos: dict[str, Any]) -> Resultado:
         nome = str(argumentos["categoria"]).strip()
-        descricao = str(argumentos["descricao"]).strip()
-        if not nome or not descricao:
+        descricao = str(argumentos.get("descricao") or "").strip()
+        link = str(argumentos.get("link_da_shein") or "").strip()
+        if not nome or not (descricao or link):
             return Resultado("Faltou a Categoria ou a descrição.", erro=True)
         existentes = banco.nomes_das_categorias(chat_id)
         parecida = categoria_parecida(nome, existentes)
@@ -336,7 +359,18 @@ def registrar_ferramentas(
             )
         imagens: list[Imagem | None] = []
         origem = ""
-        if argumentos.get("usar_ultima_imagem"):
+        produto: ProdutoDoLink | None = None
+        if link:
+            if abrir_link is None:
+                return Resultado(SEM_SCRAPER)
+            aberto = await abrir_link(link)
+            if isinstance(aberto, str):
+                return Resultado(aberto)
+            produto = aberto
+            imagens = [produto.imagem]
+            descricao = f"{descricao} ({produto.titulo})" if descricao else produto.titulo
+            descricao = f"{descricao}, {produto.url}"
+        elif argumentos.get("usar_ultima_imagem"):
             if imagens_da_mensagem:
                 imagens = list(imagens_da_mensagem)
             else:
@@ -359,18 +393,37 @@ def registrar_ferramentas(
                 if i is None or not banco.tem_referencia_com_imagem(chat_id, nome, i)
             ]
             if not imagens:
+                if produto is not None:
+                    return Resultado(
+                        f'Esse produto já estava guardado em "{nome}"; nada novo foi gravado.'
+                    )
                 return Resultado(
                     f'Essa foto já estava guardada em "{nome}"; nada novo foi gravado.'
                 )
         ids = [banco.guardar_referencia(chat_id, nome, descricao, i) for i in imagens or [None]]
-        resumo = await registrar_sinal(
-            banco, modelo, chat_id, nome, "forte", f"Disse que é o gosto dela: {descricao}", ids[0]
+        motivo = (
+            f"Mandou o link de um produto da Shein como gosto dela: {descricao}"
+            if produto is not None
+            else f"Disse que é o gosto dela: {descricao}"
         )
+        resumo = await registrar_sinal(banco, modelo, chat_id, nome, "forte", motivo, ids[0])
         sobre_o_resumo = (
             f"Resumo da Categoria agora: {resumo}"
             if resumo is not None
             else "O Resumo da Categoria não foi refeito agora; será no próximo Sinal."
         )
+        if produto is not None:
+            esgotado = (
+                " O produto está esgotado na Shein agora: conte a ela que a Referência ficou "
+                "guardada mesmo assim, porque o gosto vale."
+                if produto.esgotado
+                else ""
+            )
+            return Resultado(
+                f'Guardado em "{nome}" com a foto do produto: {produto.titulo}.{esgotado} '
+                f"{sobre_o_resumo}",
+                imagens=[produto.imagem],
+            )
         return Resultado(
             f'Guardado em "{nome}" ({len(ids)} Referência(s)).{origem} {sobre_o_resumo}'
         )
