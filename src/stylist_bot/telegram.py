@@ -9,7 +9,14 @@ from collections.abc import AsyncIterator, Awaitable, Callable, MutableMapping
 from datetime import UTC, datetime, timedelta
 from typing import Any, Literal
 
-from telegram import Document, InlineKeyboardButton, InlineKeyboardMarkup, PhotoSize, Update
+from telegram import (
+    Document,
+    InlineKeyboardButton,
+    InlineKeyboardMarkup,
+    InputMediaPhoto,
+    PhotoSize,
+    Update,
+)
 from telegram.constants import ChatAction
 from telegram.error import RetryAfter
 from telegram.ext import (
@@ -44,6 +51,7 @@ REACOES: dict[str, Reacao] = {"amei": "amei", "nao_curti": "nao_curti"}
 MOODBOARD_SUMIU = "Não achei esse Moodboard por aqui."
 BOTAO_INVALIDO = "Esse botão não funciona mais."
 QUIZ = "cor"
+APAGAR = "apagar"
 AGENDADOR = "agendador_do_envio_semanal"
 
 log = logging.getLogger(__name__)
@@ -92,6 +100,23 @@ def teclado_de_reacoes(moodboard_id: int, reacoes: list[Reacao | None]) -> Inlin
                 for numero, dada in enumerate(reacoes, start=1)
             ]
             for reacao, rotulo in ROTULOS_DAS_REACOES.items()
+        ]
+    )
+
+
+def teclado_de_recortes(gosto: meus_gostos.Gosto) -> InlineKeyboardMarkup | None:
+    """Um botão "apagar N" para cada foto do Moodboard de Referências que é recorte do
+    carrinho; None se nenhuma é."""
+    if not gosto.recortes:
+        return None
+    return InlineKeyboardMarkup(
+        [
+            [
+                InlineKeyboardButton(
+                    f"apagar {r.numero}", callback_data=f"{APAGAR}:{r.referencia_id}"
+                )
+                for r in gosto.recortes
+            ]
         ]
     )
 
@@ -351,6 +376,37 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
             with contextlib.suppress(Exception):
                 await toque.answer(feito.aviso if feito is not None else MOODBOARD_SUMIU)
 
+    async def ao_apagar_recorte(update: Update, contexto: Contexto) -> None:
+        """Toque em "apagar N" no /meusgostos: a foto sai e o Moodboard é refeito no lugar."""
+        toque = update.callback_query
+        chat = update.effective_chat
+        if toque is None:
+            return
+        referencia_id = _ler_apagar(toque.data)
+        if chat is None or referencia_id is None:
+            with contextlib.suppress(Exception):
+                await toque.answer(BOTAO_INVALIDO)
+            return
+        gosto = stylist.apagar_recorte(chat.id, referencia_id)
+        with contextlib.suppress(Exception):
+            await toque.answer(meus_gostos.JA_SAIU if gosto is None else meus_gostos.APAGADA)
+        if gosto is None:
+            return
+        try:
+            moodboard = await asyncio.to_thread(meus_gostos.moodboard_de, gosto)
+            if moodboard is None:
+                # Era a última foto da Categoria: a mensagem não fica sem foto, só sem botões.
+                await toque.edit_message_reply_markup(reply_markup=None)
+                return
+            legenda, _ = _legenda(gosto)
+            await toque.edit_message_media(
+                InputMediaPhoto(moodboard.dados, caption=legenda),
+                reply_markup=teclado_de_recortes(gosto),
+            )
+        except Exception:
+            # A foto já saiu do Perfil: o próximo /meusgostos mostra sem ela.
+            log.exception("Não refiz o Moodboard de %r depois de apagar", gosto.titulo)
+
     async def ao_meus_gostos(update: Update, contexto: Contexto) -> None:
         chat = update.effective_chat
         if chat is None:
@@ -402,6 +458,7 @@ def criar_app(token: str, stylist: Stylist) -> Application:  # type: ignore[type
     app.add_handler(CallbackQueryHandler(ao_analisar, pattern=f"^{ANALISAR}$"))
     app.add_handler(CallbackQueryHandler(ao_reagir, pattern=f"^{REAGIR}:"))
     app.add_handler(CallbackQueryHandler(ao_quiz, pattern=f"^{QUIZ}:"))
+    app.add_handler(CallbackQueryHandler(ao_apagar_recorte, pattern=f"^{APAGAR}:"))
     return app
 
 
@@ -431,15 +488,28 @@ async def _mandar_gosto(bot: Any, chat_id: int, gosto: meus_gostos.Gosto) -> Non
         try:
             moodboard = await asyncio.to_thread(meus_gostos.moodboard_de, gosto)
             if moodboard is not None:
-                cabe = len(texto) <= LIMITE_DA_LEGENDA
-                legenda = texto if cabe else gosto.titulo[:LIMITE_DA_LEGENDA]
-                await _sem_flood(lambda: bot.send_photo(chat_id, moodboard.dados, caption=legenda))
+                legenda, cabe = _legenda(gosto)
+                await _sem_flood(
+                    lambda: bot.send_photo(
+                        chat_id,
+                        moodboard.dados,
+                        caption=legenda,
+                        reply_markup=teclado_de_recortes(gosto),
+                    )
+                )
                 if cabe:
                     return
         except Exception:
             log.exception("Sem o Moodboard de %r: o texto vai sozinho", gosto.titulo)
     for parte in _partir(texto):
         await _sem_flood(functools.partial(bot.send_message, chat_id, parte))
+
+
+def _legenda(gosto: meus_gostos.Gosto) -> tuple[str, bool]:
+    """A legenda do Moodboard do Gosto e se o texto inteiro coube nela; se não coube, a
+    legenda é o nome da Categoria e o texto vai depois."""
+    cabe = len(gosto.texto) <= LIMITE_DA_LEGENDA
+    return (gosto.texto if cabe else gosto.titulo[:LIMITE_DA_LEGENDA]), cabe
 
 
 async def _sem_flood(enviar: Callable[[], Awaitable[Any]]) -> Any:
@@ -469,6 +539,14 @@ def _ler_botao(dados: str | None) -> tuple[int, int, Reacao] | None:
         return int(partes[1]), int(partes[2]), REACOES[partes[3]]
     except ValueError:
         return None
+
+
+def _ler_apagar(dados: str | None) -> int | None:
+    """`apagar:<id da Referência>` -> id, ou None."""
+    prefixo, _, resto = (dados or "").partition(":")
+    if prefixo != APAGAR or not resto.isdigit():
+        return None
+    return int(resto)
 
 
 def _partir(texto: str) -> list[str]:

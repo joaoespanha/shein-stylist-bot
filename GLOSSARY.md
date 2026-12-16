@@ -51,7 +51,7 @@ Um Sinal que a Usuária deu de forma explícita: quando diz "esse é meu gosto p
 _Avoid_: confirmação
 
 **Referência**:
-Um exemplo concreto do gosto de uma Categoria: uma imagem com descrição em texto, ou só a descrição. Vem de uma foto, um print ou um link que a Usuária mandou, de uma Sugestão que ela amou, ou do recorte da foto de um item do carrinho que passou pelo Raio-X (recorte que não parece a foto da peça é descartado, e o item fica só como Sinal fraco).
+Um exemplo concreto do gosto de uma Categoria: uma imagem com descrição em texto, ou só a descrição. Vem de uma foto, um print ou um link que a Usuária mandou, de uma Sugestão que ela amou, ou do recorte da foto de um item do carrinho que passou pelo Raio-X (recorte que não parece a foto da peça é descartado, e o item fica só como Sinal fraco). Um recorte do carrinho que ficou errado a Usuária apaga pelo botão no `/meusgostos` ou pedindo na conversa: só a imagem sai, o Sinal fraco fica.
 _Avoid_: exemplo, inspiração
 
 ## Sugestões
@@ -73,7 +73,7 @@ O que as compradoras relatam sobre o tamanho de um produto na Shein: veste no ta
 _Avoid_: modelagem, fit
 
 **Moodboard**:
-Uma colagem de imagens: de Sugestões, com o preço em cada peça, ou das Referências de uma Categoria, no `/meusgostos`.
+Uma colagem de imagens: de Sugestões, com o preço em cada peça, ou das Referências de uma Categoria, no `/meusgostos` (numeradas quando alguma é recorte do carrinho, para o botão de apagar).
 _Avoid_: colagem, grade, galeria
 
 **Reação**:

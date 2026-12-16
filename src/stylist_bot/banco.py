@@ -17,6 +17,13 @@ Origem = Literal["declarado", "carrinho"]
 """De onde veio um valor do Perfil global: ela disse, ou o Raio-X deduziu dos prints."""
 Reacao = Literal["amei", "nao_curti"]
 
+_DO_CARRINHO = """(
+    EXISTS (SELECT 1 FROM sinais s WHERE s.referencia_id = r.id AND s.forca = 'fraco')
+    AND NOT EXISTS (SELECT 1 FROM sinais s WHERE s.referencia_id = r.id AND s.forca = 'forte')
+)"""
+"""A Referência `r` é recorte do carrinho: só Sinal fraco aponta para ela. Uma que ela também
+amou ou declarou é de Sinal forte e não sai pelo apagar do recorte."""
+
 LIMITE_DE_SINAIS = 50
 """O máximo de Sinais que uma busca devolve."""
 
@@ -219,6 +226,9 @@ class PerfilNoPrompt:
 class Referencia:
     descricao: str
     imagem: Imagem | None
+    id: int
+    do_carrinho: bool
+    """Recorte do carrinho: só Sinal fraco aponta para ela. A Usuária pode apagá-la."""
 
 
 @dataclass(frozen=True)
@@ -658,8 +668,9 @@ class Banco:
         categoria_id, resumo = linha
         referencias: list[Referencia] = []
         com_imagem = 0
-        for descricao, media_type, dados in self._conexao.execute(
-            """SELECT r.descricao, r.media_type, r.imagem FROM referencias r
+        for id_, descricao, media_type, dados, do_carrinho in self._conexao.execute(
+            f"""SELECT r.id, r.descricao, r.media_type, r.imagem, {_DO_CARRINHO}
+            FROM referencias r
             WHERE r.categoria_id = ?
             ORDER BY EXISTS (
                 SELECT 1 FROM sinais s WHERE s.referencia_id = r.id AND s.forca = 'fraco'
@@ -670,8 +681,38 @@ class Banco:
             if dados is not None and com_imagem < imagens:
                 imagem = Imagem(media_type=media_type, dados=bytes(dados))
                 com_imagem += 1
-            referencias.append(Referencia(descricao=descricao, imagem=imagem))
+            referencias.append(
+                Referencia(
+                    descricao=descricao, imagem=imagem, id=int(id_), do_carrinho=bool(do_carrinho)
+                )
+            )
         return VisaoDaCategoria(nome=nome, resumo=resumo, referencias=referencias)
+
+    def tem_recorte_do_carrinho(self, chat_id: int) -> bool:
+        """Se a Usuária tem algo para apagar na conversa: fora disso, a ferramenta não entra."""
+        linha = self._conexao.execute(
+            f"SELECT 1 FROM referencias r WHERE r.chat_id = ? AND {_DO_CARRINHO} LIMIT 1",
+            (chat_id,),
+        ).fetchone()
+        return linha is not None
+
+    def apagar_recorte_do_carrinho(self, chat_id: int, referencia_id: int) -> str | None:
+        """Apaga a Referência se ela é um recorte do carrinho desta Usuária; os Sinais que
+        apontavam para ela ficam, sem a Referência. Devolve a Categoria, ou None se não apagou
+        (não existe, é de outra Usuária ou é de Sinal forte)."""
+        with self._conexao:
+            linha = self._conexao.execute(
+                f"""SELECT c.nome FROM referencias r JOIN categorias c ON c.id = r.categoria_id
+                WHERE r.id = ? AND r.chat_id = ? AND {_DO_CARRINHO}""",
+                (referencia_id, chat_id),
+            ).fetchone()
+            if linha is None:
+                return None
+            self._conexao.execute(
+                "UPDATE sinais SET referencia_id = NULL WHERE referencia_id = ?", (referencia_id,)
+            )
+            self._conexao.execute("DELETE FROM referencias WHERE id = ?", (referencia_id,))
+        return str(linha[0])
 
     def tem_referencia_com_imagem(self, chat_id: int, categoria: str, imagem: Imagem) -> bool:
         (quantas,) = self._conexao.execute(

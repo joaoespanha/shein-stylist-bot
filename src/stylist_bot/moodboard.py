@@ -25,12 +25,16 @@ def montar(precos: list[Decimal], imagens: list[Imagem]) -> Imagem:
     return _colar(imagens, rotulos)
 
 
-def montar_referencias(imagens: list[Imagem]) -> Imagem:
-    """Moodboard de Referências: só as imagens, sem número nem preço."""
-    return _colar(imagens, [None] * len(imagens))
+def montar_referencias(imagens: list[Imagem], numerar: bool = False) -> Imagem:
+    """Moodboard de Referências: só as imagens, sem preço. Com `numerar`, cada uma leva o seu
+    número num canto, para os botões de apagar do /meusgostos."""
+    numeros = [str(n) for n in range(1, len(imagens) + 1)] if numerar else []
+    return _colar(imagens, [None] * len(imagens), numeros)
 
 
-def _colar(imagens: list[Imagem], rotulos: Sequence[str | None]) -> Imagem:
+def _colar(
+    imagens: list[Imagem], rotulos: Sequence[str | None], numeros: Sequence[str] = ()
+) -> Imagem:
     colunas = min(len(imagens), COLUNAS)
     linhas = -(-len(imagens) // COLUNAS)
     quadro = Image.new("RGB", (colunas * LARGURA, linhas * ALTURA), "white")
@@ -38,9 +42,12 @@ def _colar(imagens: list[Imagem], rotulos: Sequence[str | None]) -> Imagem:
     for posicao, (rotulo, imagem) in enumerate(zip(rotulos, imagens, strict=True)):
         x, y = (posicao % COLUNAS) * LARGURA, (posicao // COLUNAS) * ALTURA
         quadro.paste(_peca(imagem), (x, y))
+        desenho = ImageDraw.Draw(quadro)
+        if posicao < len(numeros):
+            desenho.rectangle((x, y, x + FAIXA, y + FAIXA), fill="black")
+            desenho.text((x + 14, y + 8), numeros[posicao], fill="white", font=fonte)
         if rotulo is None:
             continue
-        desenho = ImageDraw.Draw(quadro)
         desenho.rectangle((x, y + ALTURA - FAIXA, x + LARGURA, y + ALTURA), fill="black")
         desenho.text((x + 12, y + ALTURA - FAIXA + 8), rotulo, fill="white", font=fonte)
     saida = io.BytesIO()
